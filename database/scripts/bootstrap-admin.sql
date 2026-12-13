@@ -1,0 +1,15 @@
+-- Controlled Initial Super-Admin Bootstrap Procedure
+-- Run manually by an operator with direct database access after the user has
+-- enrolled in Supabase Auth with MFA enabled.
+-- NEVER hard-code passwords or expose public admin registration.
+
+-- Replace :target_user_id and :operator_reason before executing:
+-- INSERT INTO bookkaro.profiles (id, display_name, status)
+-- VALUES (':target_user_id'::uuid, 'Initial Platform Admin', 'ACTIVE')
+-- ON CONFLICT (id) DO NOTHING;
+--
+-- INSERT INTO bookkaro.platform_roles (user_id, role, status, granted_reason)
+-- VALUES (':target_user_id'::uuid, 'SUPER_ADMIN', 'ACTIVE', ':operator_reason');
+--
+-- INSERT INTO bookkaro.audit_events (actor_id, actor_role, action, target_type, target_id, correlation_id, reason)
+-- VALUES (':target_user_id'::uuid, 'OPERATOR_BOOTSTRAP', 'GRANT_PLATFORM_ROLE', 'platform_roles', ':target_user_id', 'bootstrap-001', ':operator_reason');
