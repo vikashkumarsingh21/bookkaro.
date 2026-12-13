@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import pg from 'pg';
 import { getWorkerStatus, loadWorkerConfig } from './config.js';
+
+const { Pool } = pg;
 import { expireOverdueAmendments, expireOverdueRequests } from './expiry-job.js';
 import { claimAndProcessOutboxBatch } from './outbox-processor.js';
 import { scheduleProviderReminders } from './reminder-job.js';

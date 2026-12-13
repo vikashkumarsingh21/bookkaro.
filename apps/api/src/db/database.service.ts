@@ -1,12 +1,15 @@
 import { Injectable, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
-import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
+import pg from 'pg';
+import type { Pool as PoolType, PoolClient, QueryResult, QueryResultRow } from 'pg';
 import { loadApiConfig } from '../config.js';
+
+const { Pool } = pg;
 
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
-  private pool: Pool | null = null;
+  private pool: PoolType | null = null;
 
-  private getPool(): Pool {
+  private getPool(): PoolType {
     if (this.pool) return this.pool;
     const config = loadApiConfig();
     if (!config.databaseUrl) {
