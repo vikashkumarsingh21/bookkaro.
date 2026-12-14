@@ -1,5 +1,7 @@
 # BOOKKARO SRS v1.1 Compliance Report
 
+This milestone assessment predates the December 13 database and HTTP verification. See the [current release review](PRODUCTION_REVIEW.md) for results and outstanding work.
+
 **Source of Truth**: `BOOKKARO_SRS_v1_1_Three_Categories.pdf` (80 FRs: 72 MVP [66 Must, 6 Should], 8 Later; 24 NFRs [23 Must, 1 Should]; 10 Use Cases; 26 UATs; 15 Decisions).  
 **Full 104-Row Matrix**: [SRS_COMPLIANCE_MATRIX.csv](SRS_COMPLIANCE_MATRIX.csv).
 

@@ -46,6 +46,7 @@ export class PublicDiscoveryController {
     const radiusMetres = radiusKm * 1000;
 
     const res = await this.db.query<{
+      review_count: number;
       provider_id: string;
       branch_id: string;
       provider_ref: string;
@@ -58,6 +59,7 @@ export class PublicDiscoveryController {
       distance_meters: number | null;
     }>(
       `SELECT
+         (SELECT COUNT(*)::int FROM bookkaro_public.published_reviews pr WHERE pr.branch_id = pb.branch_id) AS review_count,
          pb.provider_id,
          pb.branch_id,
          pb.provider_ref,
@@ -85,7 +87,7 @@ export class PublicDiscoveryController {
         hasOriginCoords ? originLat : null,
         hasOriginCoords ? originLng : null,
         category ?? null,
-        city?.trim() || null,
+        city?.trim().replace(/^Patna,\s*Bihar$/i, 'Patna') || null,
         queryText?.trim() || null,
         radiusMetres,
         limit,
@@ -107,8 +109,11 @@ export class PublicDiscoveryController {
       startingPrice: null,
       priceKind: null,
       priceBasisLabel: 'See branch offerings for configured prices',
-      reviewSummary: { count: 0, label: 'No reviews yet' },
-      availabilityNote: 'Live slot/inventory availability opens in Milestone 4.',
+      reviewSummary: {
+        count: row.review_count,
+        label: row.review_count ? `${row.review_count} reviews` : 'No reviews yet',
+      },
+      availabilityNote: 'Availability is checked when the provider confirms.',
     }));
 
     return {
@@ -140,10 +145,20 @@ export class PublicDiscoveryController {
       });
     }
 
+    const offers = await this.db.query(
+      `SELECT id, category, label, amount_minor::text, policy_version_id, rate_id, form_version, terms, details
+       FROM bookkaro.booking_offers WHERE provider_id=$1 AND branch_id=$2 ORDER BY label, id`,
+      [providerId, branchId],
+    );
+    const reviews = await this.db.query(
+      `SELECT COUNT(*)::int AS count FROM bookkaro_public.published_reviews WHERE branch_id=$1`,
+      [branchId],
+    );
+    const count = Number(reviews.rows[0]?.count ?? 0);
     return {
       branch: res.rows[0],
-      reviewSummary: { count: 0, label: 'No reviews yet' },
-      bookingEngineOperational: false,
+      offers: offers.rows,
+      reviewSummary: { count, label: count ? `${count} reviews` : 'No reviews yet' },
     };
   }
 }

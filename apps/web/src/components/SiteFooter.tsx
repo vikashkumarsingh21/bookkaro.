@@ -75,7 +75,7 @@ export function SiteFooter() {
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
             <li>
               <Link href="/login" style={{ color: 'var(--bk-primary)', textDecoration: 'none' }}>
-                Sign in with phone OTP
+                Sign in with Google or email
               </Link>
             </li>
             <li>

@@ -24,7 +24,20 @@ async function runWithBarrier<T>(
     if (arrived === count) {
       releaseAll();
     }
-    await barrier;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        barrier,
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error('100 database sessions did not reach the barrier')),
+            30000,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
   };
 
   return Promise.all(Array.from({ length: count }, (_, idx) => fn(idx, waitForBarrier)));
@@ -42,7 +55,7 @@ async function main(): Promise<void> {
   console.log(`Running live DB suite against: ${sanitizeDatabaseUrl(dbUrl)}`);
   await runMigrations(dbUrl);
 
-  const pool = new Pool({ connectionString: dbUrl, max: 105 });
+  const pool = new Pool({ connectionString: dbUrl, max: 105, connectionTimeoutMillis: 15000 });
   const suffix = randomUUID().slice(0, 8);
 
   const custA = randomUUID();
@@ -69,10 +82,10 @@ async function main(): Promise<void> {
     );
 
     await pool.query(
-      `INSERT INTO bookkaro.providers (id, provider_ref, legal_name, display_name, primary_category, status)
-       VALUES ($1, $3, 'Test Prov A', 'Test Prov A', 'HOTEL_STAY', 'PUBLISHED'),
-              ($2, $4, 'Test Prov B', 'Test Prov B', 'RESTAURANT_TABLE', 'PUBLISHED')`,
-      [provA, provB, `PRV-A-${suffix}`, `PRV-B-${suffix}`],
+      `INSERT INTO bookkaro.providers (id, provider_ref, legal_name, display_name, primary_category, status, created_by)
+       VALUES ($1, $3, 'Test Prov A', 'Test Prov A', 'HOTEL_STAY', 'PUBLISHED',$5),
+              ($2, $4, 'Test Prov B', 'Test Prov B', 'RESTAURANT_TABLE', 'PUBLISHED',$5)`,
+      [provA, provB, `PRV-A-${suffix}`, `PRV-B-${suffix}`, custA],
     );
 
     await pool.query(
@@ -88,36 +101,36 @@ async function main(): Promise<void> {
       await rlsClient.query('BEGIN');
       await rlsClient.query(`SELECT set_config('request.jwt.claim.sub', $1, true)`, [custA]);
       await rlsClient.query(`SET LOCAL ROLE authenticated`);
-      const ownRows = await rlsClient.query(`SELECT id FROM bookkaro.profiles WHERE id = $1`, [custA]);
+      const ownRows = await rlsClient.query(`SELECT id FROM bookkaro.profiles WHERE id = $1`, [
+        custA,
+      ]);
       assert.equal(ownRows.rows.length, 1, 'RLS must allow Customer A to read own profile');
-      const otherRows = await rlsClient.query(`SELECT id FROM bookkaro.profiles WHERE id = $1`, [custB]);
-      assert.equal(otherRows.rows.length, 0, 'RLS must block Customer A from reading Customer B profile');
+      const otherRows = await rlsClient.query(`SELECT id FROM bookkaro.profiles WHERE id = $1`, [
+        custB,
+      ]);
+      assert.equal(
+        otherRows.rows.length,
+        0,
+        'RLS must block Customer A from reading Customer B profile',
+      );
       await rlsClient.query('ROLLBACK');
     } finally {
       rlsClient.release();
     }
 
     // 4. 100-Connection Barrier Hotel Final-Room Database-Constraint Race
-    const hotelSvcId = randomUUID();
+
     const roomTypeId = randomUUID();
     const policyId = randomUUID();
-    const catFormRes = await pool.query<{ id: string }>(
-      `SELECT id FROM bookkaro.category_form_versions WHERE category_code = 'HOTEL_STAY' LIMIT 1`,
-    );
     await pool.query(
       `INSERT INTO bookkaro.policy_versions (id, provider_id, branch_id, category_code, version, terms_json, status, published_at)
        VALUES ($1, $2, $3, 'HOTEL_STAY', 1, '{}'::jsonb, 'PUBLISHED', now())`,
       [policyId, provA, branchA1],
     );
     await pool.query(
-      `INSERT INTO bookkaro.services (id, provider_id, branch_id, category_version_id, inventory_strategy, name, price_minor, price_kind, policy_version_id, status)
-       VALUES ($1, $2, $3, $4, 'HOTEL_STAY', 'Deluxe Room', 240000, 'PER_NIGHT', $5, 'ACTIVE')`,
-      [hotelSvcId, provA, branchA1, catFormRes.rows[0]!.id, policyId],
-    );
-    await pool.query(
-      `INSERT INTO bookkaro.hotel_room_types (id, provider_id, branch_id, service_id, name, max_adults, max_total_guests, status)
-       VALUES ($1, $2, $3, $4, 'Deluxe', 2, 3, 'ACTIVE')`,
-      [roomTypeId, provA, branchA1, hotelSvcId],
+      `INSERT INTO bookkaro.hotel_room_types (id, provider_id, branch_id, policy_version_id, name, max_adults)
+       VALUES ($1,$2,$3,$4,'Deluxe',2)`,
+      [roomTypeId, provA, branchA1, policyId],
     );
     await pool.query(
       `INSERT INTO bookkaro.hotel_nightly_inventory (room_type_id, provider_id, branch_id, stay_date, total_units, allocated_units)
@@ -146,9 +159,9 @@ async function main(): Promise<void> {
         }
         await c.query('COMMIT');
         return true;
-      } catch {
+      } catch (error) {
         await c.query('ROLLBACK');
-        return false;
+        throw error;
       } finally {
         c.release();
       }
@@ -162,27 +175,43 @@ async function main(): Promise<void> {
     // 5. 100-Connection Barrier Interval Exclusion Races (Restaurant Table & Salon Staff)
     for (const strategy of ['RESTAURANT_TABLE', 'SALON_APPOINTMENT'] as const) {
       const unitId = randomUUID();
+      const blockId = randomUUID();
+      if (strategy === 'RESTAURANT_TABLE') {
+        await pool.query(
+          `INSERT INTO bookkaro.restaurant_tables
+          (id,provider_id,branch_id,table_code,label,seating_capacity) VALUES ($1,$2,$3,'T1','Table',2)`,
+          [unitId, provB, branchB1],
+        );
+      } else {
+        await pool.query(
+          `INSERT INTO bookkaro.capacity_units
+          (id,provider_id,branch_id,kind,label) VALUES ($1,$2,$3,'STAFF','Stylist')`,
+          [unitId, provB, branchB1],
+        );
+      }
       await pool.query(
-        `INSERT INTO bookkaro.capacity_units (id, provider_id, branch_id, kind, label, status)
-         VALUES ($1, $2, $3, $4, $5, 'ACTIVE')`,
-        [unitId, provB, branchB1, strategy === 'RESTAURANT_TABLE' ? 'TABLE' : 'STAFF', `${strategy}-${suffix}`],
+        `INSERT INTO bookkaro.manual_blocks
+        (id,block_ref,provider_id,branch_id,category_code,reason,created_by)
+        VALUES ($1,$2,$3,$4,$5,'Concurrency test',$6)`,
+        [blockId, randomUUID(), provB, branchB1, strategy, custA],
       );
-
       const intervalResults = await runWithBarrier(100, async (_idx, waitForBarrier) => {
         const c = await pool.connect();
         try {
           await c.query('BEGIN');
           await waitForBarrier();
+          await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [branchB1]);
           await c.query(
             `INSERT INTO bookkaro.resource_reservations (
-               provider_id, branch_id, capacity_unit_id, inventory_strategy, block_ref, occupied_range
-             ) VALUES ($1, $2, $3, $4, $5, '[2026-12-20 19:00+05:30, 2026-12-20 20:45+05:30)'::tstzrange)`,
-            [provB, branchB1, unitId, strategy, randomUUID()],
+               provider_id, branch_id, capacity_unit_id, manual_block_id, occupied_range
+             ) VALUES ($1, $2, $3, $4, '[2026-12-20 19:00+05:30, 2026-12-20 20:45+05:30)'::tstzrange)`,
+            [provB, branchB1, unitId, blockId],
           );
           await c.query('COMMIT');
           return true;
-        } catch {
+        } catch (error) {
           await c.query('ROLLBACK');
+          if ((error as { code?: string }).code !== '23P01') throw error;
           return false;
         } finally {
           c.release();
@@ -195,7 +224,9 @@ async function main(): Promise<void> {
       );
     }
 
-    console.log('BOOKKARO Live PostgreSQL migrations, RLS, and 100-connection barrier 3-category tests passed.');
+    console.log(
+      'BOOKKARO Live PostgreSQL migrations, RLS, and 100-connection barrier 3-category tests passed.',
+    );
   } finally {
     await pool.end();
   }

@@ -3,8 +3,8 @@
 BOOKKARO is a multi-sided B2B2C local-service discovery and booking marketplace with three workspaces (public/customer web, provider portal, operations/admin console) backed by one shared transactional booking foundation.
 
 - **Initial planning baseline**: Patna, Bihar (`Asia/Kolkata`, `INR` in integer paise).
-- **Proposed pilot categories**: Salon/spa and vehicle care (documented planning assumptions, not frozen production commitments).
-- **Source of truth**: `BOOKKARO_SRS_v1_0.pdf` (79 FRs: 70 MVP [64 Must, 6 Should], 9 Later; 24 NFRs [23 Must, 1 Should]).
+- **Launch categories**: Hotels, restaurants and salon/spa. Vehicle care is a later-phase category.
+- **Source of truth**: `BOOKKARO_SRS_v1_1_Three_Categories.pdf` (80 FRs, 72 MVP and 8 later, plus 24 NFRs).
 
 ## Architecture & Repository Layout
 
@@ -62,9 +62,9 @@ npm run test:smoke           # Run Milestone 1 workspace & contract smoke tests
 
 ## Detailed Documentation
 
-- [Requirements Register](docs/requirements.csv) — All 79 FRs and 24 NFRs with status and evidence
+- [Requirements Register](docs/SRS_COMPLIANCE_MATRIX.csv) — All 80 FRs and 24 NFRs with status and evidence
 - [Implementation Plan](docs/implementation-plan.md) — Phased, dependency-ordered delivery plan
 - [Decisions & Register](docs/decisions.md) — Architecture decisions, planning defaults & D-01..D-12
 - [Design System](docs/design-system.md) — Tokens, typography, components, accessibility
 - [Assets Register](docs/assets.md) — Local visual assets, sources, and licences
-- [Project State](docs/project-state.md) — Current milestone status, checks, and next steps
+- [Project State](docs/PRODUCTION_REVIEW.md) — Current milestone status, checks, and next steps

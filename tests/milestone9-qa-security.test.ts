@@ -33,9 +33,14 @@ for (const layoutPath of [
   );
 }
 
-// 3. Verify all 25 ordered SQL migrations exist and use parameterized/safe patterns
+// 3. Verify all 28 ordered SQL migrations exist and use parameterized/safe patterns
 const migDir = path.join(root, 'database/migrations');
-const migs = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
-assert.equal(migs.length, 25, `Expected 25 ordered migrations, found ${String(migs.length)}.`);
+const migs = fs
+  .readdirSync(migDir)
+  .filter((f) => f.endsWith('.sql'))
+  .sort();
+assert.equal(migs.length, 28, `Expected 28 ordered migrations, found ${String(migs.length)}.`);
 
-console.log('BOOKKARO Milestone 9 QA audit, controller wiring, noindex, and migration checks passed.');
+console.log(
+  'BOOKKARO Milestone 9 QA audit, controller wiring, noindex, and migration checks passed.',
+);

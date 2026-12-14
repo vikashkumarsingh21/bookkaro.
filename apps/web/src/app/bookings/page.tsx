@@ -1,3 +1,7 @@
+import { WithdrawRequest } from '../../components/WithdrawRequest';
+import { SignOut } from '../../components/SignOut';
+import { BookingList, type BookingRow } from '../../components/BookingList';
+import { callDomainApi } from '../../lib/api-server';
 import Link from 'next/link';
 import { formatInrFromPaise } from '@bookkaro/contracts';
 import { StatusBadge } from '@bookkaro/ui';
@@ -15,18 +19,27 @@ export default async function CustomerBookingsPage() {
   const userResult = supabase ? await supabase.auth.getUser() : null;
   const verifiedUser = userResult?.data.user ?? null;
 
+  const token = verifiedUser
+    ? (await supabase?.auth.getSession())?.data.session?.access_token
+    : undefined;
+  const history = token
+    ? await callDomainApi<{ bookings: BookingRow[] }>('/bookings', { accessToken: token })
+    : null;
   return (
     <div>
       <SiteHeader activePath="/bookings" />
 
-      <main id="main-content" style={{ maxWidth: '1040px', margin: '0 auto', padding: '28px 16px' }}>
+      <main
+        id="main-content"
+        style={{ maxWidth: '1040px', margin: '0 auto', padding: '28px 16px' }}
+      >
         <div style={{ marginBottom: '20px' }}>
           <StatusBadge
             tone={verifiedUser ? 'confirmed' : 'demo'}
             label={
               verifiedUser
                 ? `Authenticated (${verifiedUser.phone ?? verifiedUser.id.slice(0, 8)})`
-                : 'Auth Required in Production · Milestone 2 Boundary'
+                : 'Sign in required'
             }
           />
           <h1 style={{ margin: '10px 0 6px', fontSize: '1.75rem', fontWeight: 800 }}>
@@ -34,8 +47,8 @@ export default async function CustomerBookingsPage() {
           </h1>
           <p style={{ margin: 0, color: 'var(--bk-text-secondary)' }}>
             {verifiedUser
-              ? 'Your authenticated session is verified. Booking history records will appear here once transactional booking (Milestone 3/4) is enabled.'
-              : 'Private booking history requires a verified session. Demonstration records are shown only when development demo fixtures are explicitly enabled.'}
+              ? 'Your most recent requests and provider decisions.'
+              : 'Sign in to see your booking requests and provider decisions.'}
           </p>
         </div>
 
@@ -50,29 +63,25 @@ export default async function CustomerBookingsPage() {
           >
             <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem' }}>Sign in required</h2>
             <p style={{ margin: '0 0 16px', color: 'var(--bk-text-secondary)' }}>
-              Please sign in with your verified mobile number to view your booking history.
+              Sign in with Google or email to view your booking history.
             </p>
             <Link href="/login?next=/bookings" className="bk-btn bk-btn--primary">
-              Sign in with OTP
+              Sign in
             </Link>
           </div>
         ) : verifiedUser ? (
-          <div
-            style={{
-              backgroundColor: 'var(--bk-surface)',
-              border: '1px solid var(--bk-divider)',
-              borderRadius: 'var(--bk-radius-md)',
-              padding: '24px',
-            }}
-          >
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem' }}>No bookings yet</h2>
-            <p style={{ margin: '0 0 16px', color: 'var(--bk-text-secondary)' }}>
-              Your account is authenticated. Live booking creation and history queries are
-              scheduled for Milestone 3 &amp; Milestone 4.
-            </p>
-            <Link href="/hotels" className="bk-btn bk-btn--secondary">
-              Explore services
-            </Link>
+          <div className="bk-live">
+            <SignOut />
+            {history?.ok ? (
+              <BookingList
+                rows={history.data.bookings}
+                actions={(row) =>
+                  row.state === 'REQUESTED' && <WithdrawRequest id={row.id} version={row.version} />
+                }
+              />
+            ) : (
+              <p role="alert">Booking history could not be loaded. Please retry.</p>
+            )}
           </div>
         ) : (
           <div style={{ display: 'grid', gap: '14px' }}>
@@ -92,7 +101,9 @@ export default async function CustomerBookingsPage() {
                 }}
               >
                 <div>
-                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                  <div
+                    style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}
+                  >
                     <StatusBadge
                       tone={
                         item.status === 'REQUESTED'
@@ -108,7 +119,9 @@ export default async function CustomerBookingsPage() {
                     </span>
                   </div>
                   <h2 style={{ margin: '0 0 4px', fontSize: '1.125rem' }}>{item.businessName}</h2>
-                  <p style={{ margin: 0, fontSize: '0.9375rem', color: 'var(--bk-text-secondary)' }}>
+                  <p
+                    style={{ margin: 0, fontSize: '0.9375rem', color: 'var(--bk-text-secondary)' }}
+                  >
                     {item.locality} · {item.scheduleSummary}
                   </p>
                 </div>

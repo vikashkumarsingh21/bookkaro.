@@ -151,6 +151,7 @@ export interface CompleteDocumentUploadDto {
 export interface ApiErrorEnvelope {
   code:
     | 'AUTHENTICATION_REQUIRED'
+    | 'PHONE_VERIFICATION_REQUIRED'
     | 'MFA_REQUIRED'
     | 'FORBIDDEN'
     | 'NOT_FOUND'

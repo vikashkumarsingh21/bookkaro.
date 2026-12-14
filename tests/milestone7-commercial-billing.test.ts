@@ -161,6 +161,7 @@ assert.equal(sanitizeCsvTextCell('=CMD("calc")'), '"\'=CMD(""calc"")"');
 assert.equal(sanitizeCsvTextCell('+1+1'), '"\'+1+1"');
 assert.equal(sanitizeCsvTextCell('-SUM(A1)'), '"\'-SUM(A1)"');
 assert.equal(sanitizeCsvTextCell('@evil'), '"\'@evil"');
+assert.equal(sanitizeCsvTextCell('  =2+2'), '"\'  =2+2"');
 assert.equal(formatCsvNumericCell(-12000), '-12000');
 
 // 5. RBAC & MFA checks

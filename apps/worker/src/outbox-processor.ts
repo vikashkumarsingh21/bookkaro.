@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 export interface OutboxRow {
   id: string;
@@ -18,7 +18,7 @@ export async function claimAndProcessOutboxBatch(
   pool: Pool,
   workerId: string,
   consumerName: string,
-  handler: (event: OutboxRow) => Promise<void>,
+  handler: (event: OutboxRow, client: PoolClient) => Promise<void>,
   batchSize = 25,
 ): Promise<{ claimed: number; delivered: number; failed: number }> {
   const claimClient = await pool.connect();
@@ -60,6 +60,14 @@ export async function claimAndProcessOutboxBatch(
     const procClient = await pool.connect();
     try {
       await procClient.query('BEGIN');
+      const owned = await procClient.query(
+        'SELECT id FROM bookkaro.outbox_events WHERE id=$1 AND locked_by=$2 AND delivered_at IS NULL FOR UPDATE',
+        [row.id, workerId],
+      );
+      if (!owned.rowCount) {
+        await procClient.query('ROLLBACK');
+        continue;
+      }
       const dedupRes = await procClient.query(
         `INSERT INTO bookkaro.outbox_consumer_dedup (consumer_name, outbox_event_id)
          VALUES ($1, $2)
@@ -69,7 +77,7 @@ export async function claimAndProcessOutboxBatch(
       );
 
       if (dedupRes.rows.length > 0) {
-        await handler(row);
+        await handler(row, procClient);
       }
 
       await procClient.query(
@@ -86,7 +94,7 @@ export async function claimAndProcessOutboxBatch(
       const nextAttempts = row.attempts + 1;
       const backoffSec = computeBackoffSeconds(nextAttempts);
       const isDead = nextAttempts >= 5;
-      await pool.query(
+      await procClient.query(
         `UPDATE bookkaro.outbox_events
          SET attempts = $2,
              last_error = $3,
@@ -94,13 +102,14 @@ export async function claimAndProcessOutboxBatch(
              lease_until = NULL,
              available_at = now() + ($4 || ' seconds')::interval,
              dead_lettered_at = CASE WHEN $5 THEN now() ELSE NULL END
-         WHERE id = $1`,
+         WHERE id = $1 AND locked_by=$6 AND delivered_at IS NULL`,
         [
           row.id,
           nextAttempts,
           err instanceof Error ? err.message.slice(0, 500) : 'Unknown error',
           String(backoffSec),
           isDead,
+          workerId,
         ],
       );
     } finally {

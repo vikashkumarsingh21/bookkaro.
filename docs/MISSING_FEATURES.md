@@ -1,5 +1,7 @@
 # BOOKKARO Missing, Partial & Blocked Features (SRS v1.1)
 
+This milestone assessment predates the December 13 database and HTTP verification. See the [current release review](PRODUCTION_REVIEW.md) for results and outstanding work.
+
 ## 1. Blocked MVP Must Features (External Infra / Config Required)
 - **`FR-001` (Phone OTP SMS)**: `apps/web/src/app/login/page.tsx` and `apps/api/src/auth/auth.guard.ts` are implemented, but live SMS OTP delivery requires Supabase Auth + SMS vendor credentials.
 - **`FR-042`, `FR-043`, `FR-044` (External Notification Delivery & Retries)**: In-app inbox and `LocalSandboxTransport` work; live SMS/email/WhatsApp vendor adapters are `BLOCKED_BY_CONFIG` (`UnconfiguredChannelAdapter`).

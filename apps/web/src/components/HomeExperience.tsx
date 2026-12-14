@@ -32,10 +32,10 @@ export function HomeExperience({
   const [query, setQuery] = useState('');
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
 
-  const [checkIn, setCheckIn] = useState('2026-12-18');
-  const [checkOut, setCheckOut] = useState('2026-12-20');
+  const [checkIn, setCheckIn] = useState('');
+  const [checkOut, setCheckOut] = useState('');
   const [partySize, setPartySize] = useState('2');
-  const [salonDate, setSalonDate] = useState('2026-12-18');
+  const [salonDate, setSalonDate] = useState('');
 
   function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -122,7 +122,9 @@ export function HomeExperience({
               }}
             >
               <div style={{ display: 'grid', gap: '16px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}
+                >
                   <span
                     style={{
                       fontSize: '0.75rem',
@@ -179,10 +181,12 @@ export function HomeExperience({
                   }}
                 >
                   <span>
-                    <strong style={{ color: 'var(--bk-primary)' }}>1.</strong> Transparent price basis
+                    <strong style={{ color: 'var(--bk-primary)' }}>1.</strong> Transparent price
+                    basis
                   </span>
                   <span>
-                    <strong style={{ color: 'var(--bk-primary)' }}>2.</strong> Honest request-to-confirm flow
+                    <strong style={{ color: 'var(--bk-primary)' }}>2.</strong> Honest
+                    request-to-confirm flow
                   </span>
                 </div>
               </div>
@@ -224,7 +228,12 @@ export function HomeExperience({
                     <img
                       src="/images/restaurant-dining.jpg"
                       alt="Warm restaurant dining table setting"
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        display: 'block',
+                      }}
                     />
                   </div>
                   <div
@@ -239,7 +248,12 @@ export function HomeExperience({
                     <img
                       src="/images/spa-wellness.jpg"
                       alt="Calm salon and spa wellness suite"
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        display: 'block',
+                      }}
                     />
                   </div>
                 </div>
@@ -264,7 +278,13 @@ export function HomeExperience({
               <div
                 role="tablist"
                 aria-label="Choose booking category"
-                style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}
+                style={{
+                  display: 'flex',
+                  gap: '8px',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
               >
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                   {(
@@ -403,7 +423,11 @@ export function HomeExperience({
             <h2
               id="categories-heading"
               className="bk-display"
-              style={{ margin: 0, fontSize: 'clamp(1.625rem, 2.8vw, 2.25rem)', color: 'var(--bk-text)' }}
+              style={{
+                margin: 0,
+                fontSize: 'clamp(1.625rem, 2.8vw, 2.25rem)',
+                color: 'var(--bk-text)',
+              }}
             >
               Three curated ways to book locally
             </h2>
@@ -560,57 +584,59 @@ export function HomeExperience({
         </section>
 
         {/* Featured Discovery */}
-        <section
-          aria-labelledby="featured-heading"
-          style={{ maxWidth: '1240px', margin: '0 auto', padding: '32px 16px' }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'baseline',
-              flexWrap: 'wrap',
-              gap: '12px',
-              marginBottom: '20px',
-            }}
+        {demoEnabled && (
+          <section
+            aria-labelledby="featured-heading"
+            style={{ maxWidth: '1240px', margin: '0 auto', padding: '32px 16px' }}
           >
-            <div>
-              <h2
-                id="featured-heading"
-                className="bk-display"
-                style={{ margin: 0, fontSize: 'clamp(1.5rem, 2.5vw, 2rem)' }}
-              >
-                Featured listings in {destination || defaultCity}
-              </h2>
-              <p style={{ margin: '4px 0 0', color: 'var(--bk-text-secondary)' }}>
-                {demoEnabled
-                  ? 'Development demo fixtures shown below — never presented as live verified providers.'
-                  : 'Verified, published providers in your selected city.'}
-              </p>
-            </div>
-          </div>
-
-          {featuredBusinesses.length === 0 ? (
-            <EmptyState
-              title="No published listings yet"
-              description="Verified providers in your selected city will appear here once published."
-              actionLabel="Explore hotels"
-              onAction={() => router.push('/hotels')}
-            />
-          ) : (
             <div
               style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
-                gap: '20px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+                flexWrap: 'wrap',
+                gap: '12px',
+                marginBottom: '20px',
               }}
             >
-              {featuredBusinesses.map((biz) => (
-                <BusinessCard key={biz.slug} business={biz} href={`/business/${biz.slug}`} />
-              ))}
+              <div>
+                <h2
+                  id="featured-heading"
+                  className="bk-display"
+                  style={{ margin: 0, fontSize: 'clamp(1.5rem, 2.5vw, 2rem)' }}
+                >
+                  Featured listings in {destination || defaultCity}
+                </h2>
+                <p style={{ margin: '4px 0 0', color: 'var(--bk-text-secondary)' }}>
+                  {demoEnabled
+                    ? 'Development demo fixtures shown below — never presented as live verified providers.'
+                    : 'Verified, published providers in your selected city.'}
+                </p>
+              </div>
             </div>
-          )}
-        </section>
+
+            {featuredBusinesses.length === 0 ? (
+              <EmptyState
+                title="No published listings yet"
+                description="Verified providers in your selected city will appear here once published."
+                actionLabel="Explore hotels"
+                onAction={() => router.push('/hotels')}
+              />
+            ) : (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+                  gap: '20px',
+                }}
+              >
+                {featuredBusinesses.map((biz) => (
+                  <BusinessCard key={biz.slug} business={biz} href={`/business/${biz.slug}`} />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
         {/* How BOOKKARO Works */}
         <section
@@ -668,7 +694,9 @@ export function HomeExperience({
                   backgroundColor: 'var(--bk-canvas)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}
+                >
                   <strong style={{ color: 'var(--bk-primary)' }}>02 · Send a request</strong>
                   <StatusBadge tone="requested" label="Requested" />
                 </div>
@@ -686,7 +714,9 @@ export function HomeExperience({
                   backgroundColor: 'var(--bk-canvas)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                <div
+                  style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}
+                >
                   <strong style={{ color: 'var(--bk-primary)' }}>03 · Provider confirmation</strong>
                   <StatusBadge tone="confirmed" label="Confirmed" />
                 </div>

@@ -54,19 +54,17 @@ export async function verifySupabaseAccessToken(
 
   const rawAal = (payload as Record<string, unknown>).aal;
   const aal: 'aal1' | 'aal2' = rawAal === 'aal2' ? 'aal2' : 'aal1';
-  const phone = typeof (payload as Record<string, unknown>).phone === 'string'
-    ? ((payload as Record<string, unknown>).phone as string)
-    : null;
-  const email = typeof (payload as Record<string, unknown>).email === 'string'
-    ? ((payload as Record<string, unknown>).email as string)
-    : null;
-  const userMeta = (payload as Record<string, unknown>).user_metadata as
-    | Record<string, unknown>
-    | undefined;
+  const phone =
+    typeof (payload as Record<string, unknown>).phone === 'string'
+      ? ((payload as Record<string, unknown>).phone as string)
+      : null;
+  const email =
+    typeof (payload as Record<string, unknown>).email === 'string'
+      ? ((payload as Record<string, unknown>).email as string)
+      : null;
+  const confirmedAt = payload.phone_confirmed_at;
   const phoneVerified = Boolean(
-    phone && (payload as Record<string, unknown>).phone_confirmed_at !== null &&
-      ((payload as Record<string, unknown>).phone_confirmed_at !== undefined ||
-        userMeta?.phone_verified === true),
+    phone && typeof confirmedAt === 'string' && Number.isFinite(Date.parse(confirmedAt)),
   );
 
   return {

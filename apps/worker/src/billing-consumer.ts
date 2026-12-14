@@ -1,3 +1,4 @@
+import { processCompletionOutboxEvent } from '@bookkaro/api/billing';
 import type { Pool } from 'pg';
 
 export const BILLING_CONSUMER_NAME = 'BILLING_LEDGER_CONSUMER';
@@ -55,39 +56,10 @@ export async function processBillingCatchUpBatch(
           continue;
         }
 
-        const bRes = await client.query<{
-          id: string;
-          provider_id: string;
-          state: string;
-          agreement_snapshot: Record<string, unknown>;
-        }>(
-          `SELECT id, provider_id, state, agreement_snapshot
-           FROM bookkaro.bookings
-           WHERE id = $1
-           FOR SHARE`,
-          [ev.aggregate_id],
-        );
-
-        if (bRes.rows.length === 0 || bRes.rows[0]!.state !== 'COMPLETED') {
-          skipped += 1;
-        } else {
-          const booking = bRes.rows[0]!;
-          const mode = booking.agreement_snapshot?.mode;
-          if (mode === 'SUBSCRIPTION') {
-            skipped += 1;
-          } else if (mode === 'COMMISSION') {
-            accrued += 1;
-          } else {
-            await client.query(
-              `INSERT INTO bookkaro.billing_exceptions (
-                 provider_id, booking_id, outbox_event_id, exception_code, details
-               ) VALUES ($1, $2, $3, 'MISSING_AGREEMENT_SNAPSHOT', 'BookingCompleted lacks valid agreement mode snapshot.')
-               ON CONFLICT DO NOTHING`,
-              [booking.provider_id, booking.id, ev.id],
-            );
-            blocked += 1;
-          }
-        }
+        const { outcome } = await processCompletionOutboxEvent(client, ev);
+        if (outcome === 'ACCRUED') accrued++;
+        else if (outcome === 'BLOCKED_EXCEPTION') blocked++;
+        else skipped++;
 
         await client.query(
           `INSERT INTO bookkaro.billing_consumer_checkpoints (

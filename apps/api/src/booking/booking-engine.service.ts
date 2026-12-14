@@ -1,3 +1,5 @@
+import type { StoredResponsePolicy } from './response-policy.js';
+import { eligibleUnits } from './candidates.js';
 import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
@@ -19,6 +21,7 @@ import { authorizeOrThrow } from '../auth/auth.guard.js';
 import { enumerateStayDates } from '../catalogue/catalogue-validators.js';
 import { DatabaseService } from '../db/database.service.js';
 import { calculateStaffedResponseDeadline, type StaffedResponsePolicy } from './deadline.js';
+import { resolveBookingReview } from './review.js';
 import { hashCanonicalPayload } from './idempotency.js';
 
 const DEFAULT_STAFFED_POLICY: StaffedResponsePolicy = {
@@ -83,6 +86,9 @@ export class BookingEngineService {
     idempotencyKey: string,
     payloadHash: string,
   ): Promise<{ replayResponse: unknown | null }> {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 1))', [
+      JSON.stringify([principalId, operation, idempotencyKey]),
+    ]);
     const existing = await client.query<{
       payload_hash: string;
       status: string;
@@ -155,11 +161,14 @@ export class BookingEngineService {
   ): Promise<BookingSummaryDto> {
     if (!principal.phoneVerified) {
       throw new ConflictException({
-        code: 'STATE_CONFLICT',
+        code: 'PHONE_VERIFICATION_REQUIRED',
         message: 'Verified customer phone is required before submitting a booking request.',
       });
     }
 
+    if (!dto?.selection || !dto.reviewedVersions || !dto.providerId || !dto.branchId) {
+      throw new BadRequestException('Booking selection and reviewed versions are required.');
+    }
     const operation = 'CREATE_BOOKING';
     const payloadHash = hashCanonicalPayload(dto);
 
@@ -182,9 +191,10 @@ export class BookingEngineService {
           provider_status: string;
           branch_status: string;
           timezone: string;
+          response_policy: StoredResponsePolicy | null;
         }>(
           `SELECT p.id AS provider_id, p.primary_category, p.status AS provider_status,
-                  b.status AS branch_status, b.timezone
+                  b.status AS branch_status, b.timezone, b.response_policy
            FROM bookkaro.providers p
            JOIN bookkaro.branches b ON b.provider_id = p.id
            WHERE p.id = $1 AND b.id = $2`,
@@ -213,13 +223,14 @@ export class BookingEngineService {
         const agrRes = await client.query<{
           id: string;
           plan_version_id: string;
+          mode: string;
           rate_fraction: string | null;
           subscription_minor: string | null;
           rules_snapshot: Record<string, unknown>;
         }>(
-          `SELECT id, plan_version_id, rate_fraction, subscription_minor, rules_snapshot
-           FROM bookkaro.provider_agreements
-           WHERE provider_id = $1 AND status = 'ACTIVE' AND accepted_at IS NOT NULL
+          `SELECT a.id, a.plan_version_id, a.rate_fraction, a.subscription_minor, a.rules_snapshot, plan.mode
+           FROM bookkaro.provider_agreements a JOIN bookkaro.commercial_plan_versions plan ON plan.id = a.plan_version_id
+           WHERE a.provider_id = $1 AND a.status = 'ACTIVE' AND accepted_at IS NOT NULL
              AND effective_range @> now()`,
           [dto.providerId],
         );
@@ -230,94 +241,37 @@ export class BookingEngineService {
           });
         }
         const agreement = agrRes.rows[0]!;
+        const calculationRules = agreement.rules_snapshot.calculationRules as
+          | Record<string, unknown>
+          | undefined;
+        const roundingRules = agreement.rules_snapshot.roundingRules as
+          | Record<string, unknown>
+          | undefined;
 
-        // Verify reviewed policy version
-        const polRes = await client.query<{ id: string; version: number; terms_json: Record<string, unknown> }>(
-          `SELECT id, version, terms_json
-           FROM bookkaro.policy_versions
-           WHERE id = $1 AND provider_id = $2 AND status = 'PUBLISHED'`,
-          [dto.acknowledgedPolicyVersionId, dto.providerId],
-        );
-        if (polRes.rows.length === 0) {
+        const review = await resolveBookingReview(client, dto, pb.timezone);
+        const { startsAt, endsAt, totalMinor: serverEstimateMinor } = review;
+        const dbNow = (await client.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
+          .rows[0]!.now;
+
+        if (!pb.response_policy && pb.primary_category !== 'SALON_APPOINTMENT') {
           throw new ConflictException({
-            code: 'REVIEW_STALE',
-            message: 'Policy version is missing or no longer published. Refresh review.',
+            code: 'STATE_CONFLICT',
+            message:
+              'This branch must configure its response hours and cutoff before accepting requests.',
           });
         }
-
-        const dbNowRes = await client.query<{ now: Date }>(`SELECT now() AS now`);
-        const dbNow = new Date(dbNowRes.rows[0]!.now);
-
-        let startsAt: Date;
-        let endsAt: Date;
-        let serverEstimateMinor: number | null = null;
-
-        if (dto.selection.category === 'HOTEL_STAY') {
-          const dates = enumerateStayDates(dto.selection.checkInDate, dto.selection.checkOutDate);
-          startsAt = new Date(`${dto.selection.checkInDate}T13:00:00+05:30`);
-          endsAt = new Date(`${dto.selection.checkOutDate}T11:00:00+05:30`);
-          const rateRes = await client.query<{ id: string; nightly_rate_minor: string }>(
-            `SELECT id, nightly_rate_minor FROM bookkaro.hotel_rate_plan_versions
-             WHERE room_type_id = $1 AND provider_id = $2 AND status = 'PUBLISHED'
-             ORDER BY version DESC LIMIT 1`,
-            [dto.selection.roomTypeId, dto.providerId],
-          );
-          if (rateRes.rows.length === 0) {
-            throw new ConflictException({
-              code: 'STATE_CONFLICT',
-              message: 'Published hotel rate plan missing.',
-            });
-          }
-          serverEstimateMinor =
-            Number(rateRes.rows[0]!.nightly_rate_minor) * dates.length * dto.selection.roomCount;
-        } else if (dto.selection.category === 'RESTAURANT_TABLE') {
-          startsAt = new Date(`${dto.selection.reservationDate}T19:30:00+05:30`);
-          endsAt = new Date(startsAt.getTime() + 90 * 60 * 1000);
-          const sessRes = await client.query<{ reservation_charge_minor: string }>(
-            `SELECT reservation_charge_minor FROM bookkaro.restaurant_session_rules
-             WHERE id = $1 AND provider_id = $2 AND branch_id = $3 AND status = 'ACTIVE'`,
-            [dto.selection.sessionId, dto.providerId, dto.branchId],
-          );
-          if (sessRes.rows.length === 0) {
-            throw new ConflictException({ code: 'STATE_CONFLICT', message: 'Session unavailable.' });
-          }
-          serverEstimateMinor = Number(sessRes.rows[0]!.reservation_charge_minor);
-        } else {
-          startsAt = new Date(`${dto.selection.appointmentDate}T${dto.selection.appointmentTime}:00+05:30`);
-          const srvRes = await client.query<{ duration_minutes: number; price_minor: string }>(
-            `SELECT duration_minutes, price_minor FROM bookkaro.services
-             WHERE id = $1 AND provider_id = $2 AND branch_id = $3 AND status = 'ACTIVE'`,
-            [dto.selection.serviceId, dto.providerId, dto.branchId],
-          );
-          if (srvRes.rows.length === 0) {
-            throw new ConflictException({ code: 'STATE_CONFLICT', message: 'Service unavailable.' });
-          }
-          endsAt = new Date(startsAt.getTime() + srvRes.rows[0]!.duration_minutes * 60 * 1000);
-          serverEstimateMinor = Number(srvRes.rows[0]!.price_minor);
-        }
-
-        if (
-          dto.reviewedVersions.expectedTotalMinor !== undefined &&
-          serverEstimateMinor !== null &&
-          dto.reviewedVersions.expectedTotalMinor !== serverEstimateMinor
-        ) {
-          throw new ConflictException({
-            code: 'REVIEW_STALE',
-            message: 'Reviewed estimate changed. Please review the updated price and resubmit.',
-          });
-        }
-
+        const policy = pb.response_policy ?? DEFAULT_STAFFED_POLICY;
         let responseDeadline: Date;
         try {
           responseDeadline = calculateStaffedResponseDeadline(dbNow, startsAt, {
-            ...DEFAULT_STAFFED_POLICY,
+            ...policy,
+            closedDates: new Set(policy.closedDates),
             timeZone: pb.timezone,
           });
         } catch (err) {
           throw new BadRequestException({
             code: 'VALIDATION_FAILED',
-            message:
-              err instanceof Error ? err.message : 'No valid response window before cutoff.',
+            message: err instanceof Error ? err.message : 'No valid response window before cutoff.',
           });
         }
 
@@ -345,10 +299,31 @@ export class BookingEngineService {
             responseDeadline.toISOString(),
             pb.timezone,
             JSON.stringify({ currency: 'INR', amountMinor: serverEstimateMinor }),
-            JSON.stringify(polRes.rows[0]!),
-            JSON.stringify(agreement),
-            JSON.stringify({ categoryFormVersion: dto.reviewedVersions.categoryFormVersion }),
-            JSON.stringify(dto.selection),
+            JSON.stringify({
+              id: review.offer.policy_version_id,
+              terms_json: review.offer.terms,
+              responsePolicy: pb.response_policy ?? DEFAULT_STAFFED_POLICY,
+            }),
+            JSON.stringify({
+              ...agreement.rules_snapshot,
+              ...agreement,
+              agreementId: agreement.id,
+              planVersionId: agreement.plan_version_id,
+              rateFraction: agreement.rate_fraction,
+              roundingMode: roundingRules?.mode,
+              includeExtras: calculationRules?.includeExtras === true,
+              includeRestaurantMeals: calculationRules?.includeRestaurantMeals === true,
+            }),
+            JSON.stringify({
+              categoryFormVersion: review.offer.form_version,
+              ratePlanVersionId: review.offer.rate_id,
+              details: review.offer.details,
+            }),
+            JSON.stringify({
+              ...dto.selection,
+              bufferBefore: review.bufferBefore,
+              bufferAfter: review.bufferAfter,
+            }),
           ],
         );
         const bookingId = insRes.rows[0]!.id;
@@ -473,8 +448,14 @@ export class BookingEngineService {
 
         await this.acquireBranchLock(client, booking.branch_id);
 
+        const open = await client.query(
+          'SELECT 1 FROM bookkaro_public.published_branches WHERE branch_id=$1 AND provider_id=$2',
+          [booking.branch_id, booking.provider_id],
+        );
+        if (!open.rowCount)
+          throw new ConflictException('Branch is no longer accepting new bookings.');
         // Re-check fresh DB clock AFTER lock waits
-        const nowRes = await client.query<{ now: Date }>(`SELECT now() AS now`);
+        const nowRes = await client.query<{ now: Date }>(`SELECT clock_timestamp() AS now`);
         const dbNowMs = new Date(nowRes.rows[0]!.now).getTime();
 
         if (booking.version !== dto.expectedVersion) {
@@ -489,7 +470,7 @@ export class BookingEngineService {
             message: `Booking is in state ${booking.state} and cannot be accepted.`,
           });
         }
-        if (dbNowMs > new Date(booking.response_deadline).getTime()) {
+        if (dbNowMs >= new Date(booking.response_deadline).getTime()) {
           throw new ConflictException({
             code: 'STATE_CONFLICT',
             message: 'Response deadline has passed; expired request cannot be accepted.',
@@ -558,32 +539,20 @@ export class BookingEngineService {
           }
         } else {
           // RESTAURANT_TABLE or SALON_APPOINTMENT: allocate into resource_reservations using SAVEPOINT per candidate
-          const candidateQuery =
-            booking.category_code === 'RESTAURANT_TABLE'
-              ? await client.query<{ id: string }>(
-                  `SELECT t.id
-                   FROM bookkaro.restaurant_tables t
-                   JOIN bookkaro.restaurant_session_table_eligibility e
-                     ON e.table_id = t.id AND e.enabled = true
-                   WHERE e.session_rule_id = $1 AND t.branch_id = $2 AND t.status = 'ACTIVE'
-                     AND t.seating_capacity >= $3
-                   ORDER BY t.seating_capacity ASC, t.id ASC`,
-                  [
-                    (booking.selection_json as { sessionId: string }).sessionId,
-                    booking.branch_id,
-                    (booking.selection_json as { partySize: number }).partySize,
-                  ],
-                )
-              : await client.query<{ id: string }>(
-                  `SELECT cu.id
-                   FROM bookkaro.capacity_units cu
-                   JOIN bookkaro.service_unit_eligibility e
-                     ON e.capacity_unit_id = cu.id AND e.enabled = true
-                   WHERE e.service_id = $1 AND cu.branch_id = $2 AND cu.kind = 'STAFF' AND cu.status = 'ACTIVE'
-                   ORDER BY cu.id ASC`,
-                  [(booking.selection_json as { serviceId: string }).serviceId, booking.branch_id],
-                );
-
+          const occupiedStart = new Date(
+            booking.starts_at.getTime() - Number(booking.selection_json.bufferBefore ?? 0) * 60000,
+          );
+          const occupiedEnd = new Date(
+            booking.ends_at.getTime() + Number(booking.selection_json.bufferAfter ?? 0) * 60000,
+          );
+          const candidateQuery = await eligibleUnits(
+            client,
+            booking.category_code,
+            booking.branch_id,
+            booking.selection_json,
+            occupiedStart,
+            occupiedEnd,
+          );
           let allocated = false;
           for (const cand of candidateQuery.rows) {
             await client.query('SAVEPOINT sp_alloc');
@@ -597,8 +566,8 @@ export class BookingEngineService {
                   booking.branch_id,
                   cand.id,
                   booking.id,
-                  booking.starts_at.toISOString(),
-                  booking.ends_at.toISOString(),
+                  occupiedStart,
+                  occupiedEnd,
                 ],
               );
               await client.query('RELEASE SAVEPOINT sp_alloc');
@@ -973,7 +942,11 @@ export class BookingEngineService {
     return this.db.withTransaction(async (client) => {
       await this.acquireBranchLock(client, branchId);
 
-      const blkRes = await client.query<{ id: string; category_code: LaunchCategory; released_at: Date | null }>(
+      const blkRes = await client.query<{
+        id: string;
+        category_code: LaunchCategory;
+        released_at: Date | null;
+      }>(
         `SELECT id, category_code, released_at
          FROM bookkaro.manual_blocks
          WHERE id = $1 AND provider_id = $2 AND branch_id = $3
@@ -998,7 +971,11 @@ export class BookingEngineService {
       );
 
       if (blk.category_code === 'HOTEL_STAY') {
-        const allocs = await client.query<{ room_type_id: string; stay_date: string; units: number }>(
+        const allocs = await client.query<{
+          room_type_id: string;
+          stay_date: string;
+          units: number;
+        }>(
           `UPDATE bookkaro.hotel_nightly_allocations
            SET released_at = now()
            WHERE manual_block_id = $1 AND released_at IS NULL

@@ -1,3 +1,4 @@
+import { validateResponsePolicy, type StoredResponsePolicy } from '../booking/response-policy.js';
 import {
   BadRequestException,
   Body,
@@ -44,6 +45,29 @@ export class CatalogueController {
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
   ) {}
+
+  @Post('providers/:providerId/branches/:branchId/response-policy')
+  async configureResponsePolicy(
+    @Req() req: RequestWithPrincipal,
+    @Param('providerId') providerId: string,
+    @Param('branchId') branchId: string,
+    @Body() body: { policy: StoredResponsePolicy; expectedVersion: number },
+  ) {
+    authorizeOrThrow(req.principal!, 'CATALOGUE_MANAGE', { providerId, branchId });
+    try {
+      validateResponsePolicy(body?.policy);
+    } catch (e) {
+      throw new BadRequestException(e instanceof Error ? e.message : 'Invalid response policy.');
+    }
+    const result = await this.db.query(
+      `UPDATE bookkaro.branches SET response_policy=$3::jsonb,
+      schedule_version=schedule_version+1,updated_at=now()
+      WHERE id=$1 AND provider_id=$2 AND schedule_version=$4 RETURNING schedule_version`,
+      [branchId, providerId, JSON.stringify(body.policy), body.expectedVersion],
+    );
+    if (!result.rowCount) throw new ConflictException('Branch schedule version changed.');
+    return result.rows[0];
+  }
 
   @Post('providers/:providerId/policies')
   async createPolicyVersion(
@@ -222,7 +246,10 @@ export class CatalogueController {
     const matchedRole = authorizeOrThrow(principal, 'CATALOGUE_MANAGE', { providerId, branchId });
 
     if (!Array.isArray(body.dates) || body.dates.length === 0) {
-      throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'dates array required.' });
+      throw new BadRequestException({
+        code: 'VALIDATION_FAILED',
+        message: 'dates array required.',
+      });
     }
     if (!Number.isInteger(body.totalUnits) || body.totalUnits < 0) {
       throw new BadRequestException({
@@ -552,24 +579,33 @@ export class CatalogueController {
     const principal = req.principal!;
     authorizeOrThrow(principal, 'CATALOGUE_MANAGE', { providerId, branchId });
 
-    const res = await this.db.query(
-      `INSERT INTO bookkaro.calendar_rules (
+    if (
+      !body?.ruleKind ||
+      Boolean(body.localStart) !== Boolean(body.localEnd) ||
+      (body.ruleKind === 'WEEKLY_SHIFT' && !body.localStart)
+    )
+      throw new BadRequestException('Enter valid calendar hours.');
+    const res = await this.db.withTransaction(async (client) => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [branchId]);
+      return client.query(
+        `INSERT INTO bookkaro.calendar_rules (
          provider_id, branch_id, capacity_unit_id, rule_kind,
          weekly_local_rule, exception_date, local_start, local_end, note
        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6::date, $7::time, $8::time, $9)
        RETURNING id, rule_kind, exception_date, local_start, local_end, version`,
-      [
-        providerId,
-        branchId,
-        body.capacityUnitId ?? null,
-        body.ruleKind,
-        body.weeklyLocalRule ? JSON.stringify(body.weeklyLocalRule) : null,
-        body.exceptionDate ?? null,
-        body.localStart ?? null,
-        body.localEnd ?? null,
-        body.note?.trim() ?? '',
-      ],
-    );
+        [
+          providerId,
+          branchId,
+          body.capacityUnitId ?? null,
+          body.ruleKind,
+          body.weeklyLocalRule ? JSON.stringify(body.weeklyLocalRule) : null,
+          body.exceptionDate ?? null,
+          body.localStart ?? null,
+          body.localEnd ?? null,
+          body.note?.trim() ?? '',
+        ],
+      );
+    });
     return { calendarRule: res.rows[0] };
   }
 }

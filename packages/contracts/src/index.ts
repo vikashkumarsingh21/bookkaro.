@@ -250,3 +250,5 @@ export function calculateHotelNights(checkInDate: string, checkOutDate: string):
   const diffDays = Math.round((endUtc - startUtc) / (1000 * 60 * 60 * 24));
   return diffDays > 0 ? diffDays : 0;
 }
+
+export * from './live-offer.js';

@@ -6,13 +6,18 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dev": "node dist/main.js"
+    "dev": "node dist/main.js",
+    "start": "node dist/main.js"
   },
   "dependencies": {
     "@bookkaro/contracts": "*",
-    "pg": "8.13.1"
+    "pg": "8.13.1",
+    "@bookkaro/api": "*"
   },
   "devDependencies": {
     "@types/pg": "8.11.10"
+  },
+  "exports": {
+    "./tick": "./dist/tick.js"
   }
 }

@@ -164,10 +164,7 @@ export class VerificationController {
   }
 
   @Post('providers/:providerId/publish')
-  async publishProvider(
-    @Req() req: RequestWithPrincipal,
-    @Param('providerId') providerId: string,
-  ) {
+  async publishProvider(@Req() req: RequestWithPrincipal, @Param('providerId') providerId: string) {
     const principal = req.principal!;
     const matchedRole = authorizeOrThrow(principal, 'PUBLICATION_MANAGE', { providerId });
 
@@ -180,16 +177,34 @@ export class VerificationController {
     }
 
     await this.db.withTransaction(async (client) => {
-      await client.query(
-        `UPDATE bookkaro.providers
-         SET status = 'PUBLISHED', version = version + 1, updated_at = now()
-         WHERE id = $1`,
+      const published = await client.query(
+        `UPDATE bookkaro.providers SET status='PUBLISHED',version=version+1,updated_at=now()
+         WHERE id=$1 AND status IN ('APPROVED','PUBLISHED') RETURNING id`,
         [providerId],
       );
-      await client.query(
-        `UPDATE bookkaro.branches SET status = 'ACTIVE', updated_at = now() WHERE provider_id = $1`,
+      if (!published.rowCount) throw new ConflictException('Provider approval changed.');
+      const branches = await client.query(
+        `UPDATE bookkaro.branches b SET status='ACTIVE',updated_at=now()
+         FROM bookkaro.providers p WHERE p.id=$1 AND b.provider_id=p.id AND b.status IN ('DRAFT','ACTIVE')
+         AND b.location IS NOT NULL AND b.public_contact_phone IS NOT NULL
+         AND (p.primary_category='SALON_APPOINTMENT' OR b.response_policy IS NOT NULL)
+         AND CASE p.primary_category
+           WHEN 'HOTEL_STAY' THEN EXISTS (SELECT 1 FROM bookkaro.hotel_room_types t
+             JOIN bookkaro.hotel_rate_plan_versions r ON r.room_type_id=t.id AND r.status='PUBLISHED'
+             JOIN bookkaro.hotel_nightly_inventory i ON i.room_type_id=t.id AND i.total_units>0
+             WHERE t.branch_id=b.id AND t.status='ACTIVE')
+           WHEN 'RESTAURANT_TABLE' THEN EXISTS (SELECT 1 FROM bookkaro.restaurant_session_rules s
+             JOIN bookkaro.restaurant_session_table_eligibility e ON e.session_rule_id=s.id AND e.enabled
+             JOIN bookkaro.restaurant_tables t ON t.id=e.table_id AND t.status='ACTIVE'
+             WHERE s.branch_id=b.id AND s.status='ACTIVE')
+           ELSE EXISTS (SELECT 1 FROM bookkaro.services s JOIN bookkaro.service_unit_eligibility e
+             ON e.service_id=s.id AND e.enabled JOIN bookkaro.capacity_units u ON u.id=e.capacity_unit_id
+             AND u.kind='STAFF' AND u.status='ACTIVE' WHERE s.branch_id=b.id AND s.status='ACTIVE') END
+         RETURNING b.id`,
         [providerId],
       );
+      if (!branches.rowCount)
+        throw new ConflictException('Configure an eligible branch, response hours and capacity.');
       await this.audit.record(
         {
           actorId: principal.userId,
@@ -318,7 +333,8 @@ export class VerificationController {
         supportedLaunchCategory: Boolean(catRes.rows[0]?.is_launch_active),
         approvedVerification: verRes.rows[0]?.decision === 'APPROVED',
         validBranchAddressAndCoords: Number(branchRes.rows[0]?.cnt ?? '0') > 0,
-        publicIdentityAndContact: Boolean(prov.display_name?.trim()) && Number(branchRes.rows[0]?.cnt ?? '0') > 0,
+        publicIdentityAndContact:
+          Boolean(prov.display_name?.trim()) && Number(branchRes.rows[0]?.cnt ?? '0') > 0,
         configuredCategoryOffering: hasOffering,
         categoryInventoryConfigured: hasInventory,
         customerPolicyConfigured: Number(policyRes.rows[0]?.cnt ?? '0') > 0,

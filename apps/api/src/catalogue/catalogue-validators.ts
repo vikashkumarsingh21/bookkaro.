@@ -48,6 +48,12 @@ export function enumerateStayDates(checkInDate: string, checkOutDate: string): s
 
   let cursor = Date.UTC(Number(inMatch[1]), Number(inMatch[2]) - 1, Number(inMatch[3]));
   const end = Date.UTC(Number(outMatch[1]), Number(outMatch[2]) - 1, Number(outMatch[3]));
+  if (
+    new Date(cursor).toISOString().slice(0, 10) !== checkInDate ||
+    new Date(end).toISOString().slice(0, 10) !== checkOutDate
+  )
+    throw new Error('Choose real calendar dates.');
+  if ((end - cursor) / 86400000 > 366) throw new Error('A stay must fit within one year.');
   if (end <= cursor) {
     throw new Error('Check-out date must be after check-in date.');
   }
@@ -70,7 +76,10 @@ export function validateHotelRoomTypeInput(dto: CreateHotelRoomTypeDto): void {
   if (!Number.isInteger(dto.maxAdults) || dto.maxAdults < 1) {
     throw new Error('maxAdults must be at least 1.');
   }
-  if (dto.maxChildren !== undefined && (!Number.isInteger(dto.maxChildren) || dto.maxChildren < 0)) {
+  if (
+    dto.maxChildren !== undefined &&
+    (!Number.isInteger(dto.maxChildren) || dto.maxChildren < 0)
+  ) {
     throw new Error('maxChildren must be 0 or greater.');
   }
   if (!dto.policyVersionId?.trim()) {

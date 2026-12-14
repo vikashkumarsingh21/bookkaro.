@@ -1,3 +1,5 @@
+import { ReadNotification } from '../../components/ReadNotification';
+import { callDomainApi } from '../../lib/api-server';
 import Link from 'next/link';
 import { StatusBadge } from '@bookkaro/ui';
 import { loadWebPublicConfig } from '../../lib/env';
@@ -13,6 +15,17 @@ export default async function NotificationsPage() {
   const userRes = supabase ? await supabase.auth.getUser() : null;
   const user = userRes?.data.user ?? null;
 
+  const token = user ? (await supabase?.auth.getSession())?.data.session?.access_token : undefined;
+  const inbox = token
+    ? await callDomainApi<{
+        notifications: {
+          id: string;
+          title: string;
+          safe_preview: string;
+          read_at: string | null;
+        }[];
+      }>('/notifications', { accessToken: token })
+    : null;
   return (
     <div>
       <SiteHeader activePath="/notifications" />
@@ -21,15 +34,13 @@ export default async function NotificationsPage() {
         <div style={{ marginBottom: '20px' }}>
           <StatusBadge
             tone={user ? 'confirmed' : 'demo'}
-            label={user ? 'Authenticated Inbox' : 'Sign In Required in Production'}
+            label={user ? 'Authenticated Inbox' : 'Sign in required'}
           />
           <h1 style={{ margin: '10px 0 6px', fontSize: '1.75rem', fontWeight: 800 }}>
             Notifications
           </h1>
           <p style={{ margin: 0, color: 'var(--bk-text-secondary)' }}>
-            In-app updates are generated from committed domain events via{' '}
-            <code>/v1/notifications</code>. Marking a notification read never alters booking state
-            or final-bill approvals.
+            Updates about your bookings.
           </p>
         </div>
 
@@ -42,10 +53,12 @@ export default async function NotificationsPage() {
               padding: '24px',
             }}
           >
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem' }}>Sign in to view notifications</h2>
+            <h2 style={{ margin: '0 0 8px', fontSize: '1.125rem' }}>
+              Sign in to view notifications
+            </h2>
             <p style={{ margin: '0 0 16px', color: 'var(--bk-text-secondary)' }}>
               {config.supabaseConfigured
-                ? 'Authenticate with your mobile number to view your in-app notifications.'
+                ? 'Sign in with Google or email to view your notifications.'
                 : 'Supabase Auth is not configured in this local environment.'}
             </p>
             <Link href="/login?next=/notifications" className="bk-btn bk-btn--primary">
@@ -61,9 +74,19 @@ export default async function NotificationsPage() {
               padding: '24px',
             }}
           >
-            <p style={{ margin: 0, color: 'var(--bk-text-secondary)' }}>
-              No unread notifications.
-            </p>
+            {!inbox?.ok ? (
+              <p role="alert">Inbox could not be loaded. Please retry.</p>
+            ) : inbox.data.notifications.length === 0 ? (
+              <p>No notifications yet.</p>
+            ) : (
+              inbox.data.notifications.map((n) => (
+                <article key={n.id}>
+                  <h2>{n.title}</h2>
+                  <p>{n.safe_preview}</p>
+                  {n.read_at ? <span>Read</span> : <ReadNotification id={n.id} />}
+                </article>
+              ))
+            )}
           </div>
         )}
       </main>

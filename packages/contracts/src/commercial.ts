@@ -179,7 +179,7 @@ export function calculateCommissionMinor(
  */
 export function sanitizeCsvTextCell(value: string | null | undefined): string {
   const raw = value ?? '';
-  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  const neutralized = /^(?:[\t\r\n]|\s*[=+\-@])/.test(raw) ? `'${raw}` : raw;
   return `"${neutralized.replace(/"/g, '""')}"`;
 }
 

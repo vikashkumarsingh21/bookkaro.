@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   CreateExportJobDto,
   CreatePrivacyRequestDto,
@@ -40,7 +40,7 @@ export class AnalyticsPrivacyController {
   @Get('ops/exports/:exportId/download')
   downloadExport(
     @Req() req: RequestWithPrincipal,
-    @Param('exportId') exportId: string,
+    @Param('exportId', ParseUUIDPipe) exportId: string,
   ) {
     return this.analytics.downloadExport(req.principal!, exportId);
   }

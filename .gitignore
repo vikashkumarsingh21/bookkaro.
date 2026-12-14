@@ -29,3 +29,7 @@ Thumbs.db
 # Test & coverage
 coverage/
 .playwright-mcp/
+
+.vercel/
+.env.*
+!.env.example

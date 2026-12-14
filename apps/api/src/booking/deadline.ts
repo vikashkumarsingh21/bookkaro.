@@ -14,8 +14,8 @@ export interface StaffedResponsePolicy {
   closedDates?: Set<string>;
 }
 
-function getLocalParts(utcMs: number, timeZone: string) {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
+function localFormatter(timeZone: string) {
+  return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
@@ -25,6 +25,9 @@ function getLocalParts(utcMs: number, timeZone: string) {
     minute: '2-digit',
     hour12: false,
   });
+}
+
+function getLocalParts(utcMs: number, formatter: Intl.DateTimeFormat) {
   const parts = formatter.formatToParts(new Date(utcMs));
   const map: Record<string, string> = {};
   for (const p of parts) {
@@ -63,39 +66,41 @@ export function calculateStaffedResponseDeadline(
     throw new Error('staffedResponseMinutes must be positive.');
   }
 
-  const cutoffMs =
-    appointmentStartUtc.getTime() - policy.cutoffMinutesBeforeStart * 60 * 1000;
+  const cutoffMs = appointmentStartUtc.getTime() - policy.cutoffMinutesBeforeStart * 60 * 1000;
   let cursorMs = requestedAtUtc.getTime();
-  let remainingMinutes = policy.staffedResponseMinutes;
+  let remainingMs = policy.staffedResponseMinutes * 60000;
+  const formatter = localFormatter(policy.timeZone);
 
   // Guard against infinite loops if response calendar has no open windows within 14 days
   const maxSearchMs = cursorMs + 14 * 24 * 60 * 60 * 1000;
 
-  while (remainingMinutes > 0 && cursorMs < maxSearchMs) {
-    const local = getLocalParts(cursorMs, policy.timeZone);
+  while (remainingMs > 0 && cursorMs < maxSearchMs) {
+    const local = getLocalParts(cursorMs, formatter);
     if (!policy.closedDates?.has(local.dateStr)) {
       const intervals = policy.weeklyResponseWindows[local.weekday] ?? [];
       const active = intervals.find(
         (iv) => local.minuteOfDay >= iv.startMinute && local.minuteOfDay < iv.endMinute,
       );
       if (active) {
-        const availableInWindow = active.endMinute - local.minuteOfDay;
-        const consume = Math.min(remainingMinutes, availableInWindow);
-        cursorMs += consume * 60 * 1000;
-        remainingMinutes -= consume;
+        const availableInWindow =
+          (active.endMinute - local.minuteOfDay) * 60000 - (cursorMs % 60000);
+        const consume = Math.min(remainingMs, availableInWindow);
+        cursorMs += consume;
+        remainingMs -= consume;
         continue;
       }
     }
-    // Advance by 15 minutes (or 1 minute near boundary) to next staffed interval
-    cursorMs += 60 * 1000;
+    cursorMs += 60000 - (cursorMs % 60000);
   }
 
-  if (remainingMinutes > 0) {
+  if (remainingMs > 0) {
     throw new Error('No staffed response window available in configured calendar.');
   }
 
   if (cursorMs > cutoffMs) {
-    throw new Error('Response deadline would exceed the configured cutoff before appointment start.');
+    throw new Error(
+      'Response deadline would exceed the configured cutoff before appointment start.',
+    );
   }
 
   return new Date(cursorMs);

@@ -402,3 +402,13 @@ body {
     color: var(--bk-text-secondary);
   }
 }
+
+.bk-live { max-width: 52rem; margin: 0 auto; padding: 2rem 1rem; }
+.bk-live article, .bk-live-form { background: var(--bk-surface); border: 1px solid var(--bk-divider); border-radius: var(--bk-radius-md); padding: 1.25rem; margin: 1rem 0; }
+.bk-live-form { display: grid; gap: .85rem; }
+.bk-live-form label { display: block; font-weight: 600; }
+.bk-live-form input:not([type=checkbox]), .bk-live-form select { display: block; margin-top: .3rem; width: 100%; padding: .65rem; color: inherit; background: var(--bk-surface); font: inherit; border: 1px solid #7B8778; border-radius: .35rem; }
+.bk-live-form p { margin: 0; }
+
+.bk-login-panel { display:grid; gap:1rem; padding:clamp(1.25rem,4vw,2rem); background:var(--bk-surface); border:1px solid var(--bk-divider); border-radius:var(--bk-radius-md); }
+.bk-login-panel h1 { margin:0; }

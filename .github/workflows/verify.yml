@@ -1,0 +1,50 @@
+name: Verify BOOKKARO
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: bookkaro_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d bookkaro_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:5432/bookkaro_test
+      TEST_DATABASE_URL: postgresql://postgres:local-ci-only@127.0.0.1:5432/bookkaro_test
+      PGOPTIONS: '-c statement_timeout=60000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run test:unified
+      - run: npm run test:smoke
+      - name: Prepare disposable PostGIS service for Supabase-compatible SQL tests
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon;
+          CREATE ROLE authenticated;
+          CREATE ROLE service_role;
+          CREATE SCHEMA auth;
+          CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+          GRANT USAGE ON SCHEMA auth TO authenticated;
+          ALTER SYSTEM SET max_connections = '135';
+          SQL
+          docker restart ${{ job.services.postgres.id }}
+          for i in {1..30}; do pg_isready -d "$DATABASE_URL" && break; sleep 1; done
+      - run: npm run test:live-db
+      - run: npm run test:booking-flow
+      - run: npm audit --omit=dev --audit-level=high

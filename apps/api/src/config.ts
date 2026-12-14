@@ -16,7 +16,7 @@ export interface ApiConfig {
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
-  const rawPort = env.API_PORT ?? '4000';
+  const rawPort = env.PORT ?? env.API_PORT ?? '4000';
   const port = Number.parseInt(rawPort, 10);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new Error(`Invalid API_PORT: "${rawPort}". Expected an integer between 1 and 65535.`);

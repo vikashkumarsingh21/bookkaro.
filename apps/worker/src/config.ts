@@ -18,7 +18,9 @@ export function loadWorkerConfig(env: NodeJS.ProcessEnv = process.env): WorkerCo
   return {
     appEnv: env.APP_ENV ?? 'local',
     pollIntervalMs,
-    databaseConfigured: Boolean(env.DATABASE_URL && !env.DATABASE_URL.includes('postgres:postgres@localhost')),
+    databaseConfigured: Boolean(
+      env.DATABASE_URL && !env.DATABASE_URL.includes('postgres:postgres@localhost'),
+    ),
   };
 }
 
@@ -35,6 +37,6 @@ export function getWorkerStatus(config: WorkerConfig): ServiceStatusReport {
       bookingEngineOperational: false,
       outboxWorkerOperational: false,
     },
-    note: 'Milestone 1 worker foundation only. PostgreSQL outbox consumers and request expiry jobs are not yet implemented.',
+    note: 'Worker startup configuration. Job success is reported after polling PostgreSQL.',
   };
 }

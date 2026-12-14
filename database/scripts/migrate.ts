@@ -27,6 +27,7 @@ export async function runMigrations(databaseUrl: string): Promise<{
 
   const client = await pool.connect();
   try {
+    await client.query("SELECT pg_advisory_lock(hashtext('bookkaro.schema_migrations'))");
     await client.query(`CREATE SCHEMA IF NOT EXISTS bookkaro;`);
     await client.query(`
       CREATE TABLE IF NOT EXISTS bookkaro.schema_migrations (
@@ -43,11 +44,21 @@ export async function runMigrations(databaseUrl: string): Promise<{
 
     for (const file of files) {
       const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
-      const checksum = createHash('sha256').update(sql).digest('hex');
+      const canonical = sql.replace(/\r\n/g, '\n');
+      const checksum = createHash('sha256').update(canonical).digest('hex');
 
       const prevChecksum = existingMap.get(file);
       if (prevChecksum) {
-        if (prevChecksum !== checksum) {
+        // Legacy Windows checkouts may have recorded CRLF bytes for the very same SQL.
+        const legacyWindows = createHash('sha256')
+          .update(canonical.replace(/\n/g, '\r\n'))
+          .digest('hex');
+        const rawChecksum = createHash('sha256').update(sql).digest('hex');
+        if (
+          prevChecksum !== checksum &&
+          prevChecksum !== legacyWindows &&
+          prevChecksum !== rawChecksum
+        ) {
           throw new Error(
             `Checksum mismatch for already-applied migration ${file}. Never edit applied migrations without a repair strategy.`,
           );
@@ -71,7 +82,7 @@ export async function runMigrations(databaseUrl: string): Promise<{
       }
     }
   } finally {
-    client.release();
+    client.release(true);
     await pool.end();
   }
 

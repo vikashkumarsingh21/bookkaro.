@@ -18,9 +18,13 @@ export class DatabaseService implements OnModuleDestroy {
         message: 'PostgreSQL DATABASE_URL is not configured in this environment.',
       });
     }
+    const max = Number(process.env.DATABASE_POOL_MAX ?? 4);
+    if (!Number.isInteger(max) || max < 1 || max > 100)
+      throw new Error('Invalid DATABASE_POOL_MAX.');
     this.pool = new Pool({
       connectionString: config.databaseUrl,
-      max: 10,
+      max,
+      connectionTimeoutMillis: 30000,
       idleTimeoutMillis: 30000,
     });
     return this.pool;

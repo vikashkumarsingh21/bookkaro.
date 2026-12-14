@@ -1,4 +1,7 @@
+import { createHash } from 'node:crypto';
 import {
+  ServiceUnavailableException,
+  ConflictException,
   BadRequestException,
   Body,
   Controller,
@@ -11,10 +14,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { createClient } from '@supabase/supabase-js';
-import type {
-  CompleteDocumentUploadDto,
-  CreateDocumentUploadIntentDto,
-} from '@bookkaro/contracts';
+import type { CreateDocumentUploadIntentDto } from '@bookkaro/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import {
   authorizeOrThrow,
@@ -107,11 +107,11 @@ export class DocumentsController {
       signedUploadUrl = signed.data?.signedUrl ?? null;
     }
 
+    if (!signedUploadUrl) throw new ServiceUnavailableException('Private upload unavailable.');
     return {
       documentId: doc.id,
       objectKey,
       signedUploadUrl,
-      expiresInSeconds: 300,
     };
   }
 
@@ -120,7 +120,6 @@ export class DocumentsController {
     @Req() req: RequestWithPrincipal,
     @Param('providerId') providerId: string,
     @Param('docId') docId: string,
-    @Body() body: CompleteDocumentUploadDto,
   ) {
     const principal = req.principal!;
     const matchedRole = authorizeOrThrow(principal, 'DOCUMENT_UPLOAD', { providerId });
@@ -128,9 +127,11 @@ export class DocumentsController {
     const existing = await this.db.query<{
       id: string;
       mime_type: AllowedDocMime;
+      byte_size: string;
+      upload_status: string;
       private_object_key: string;
     }>(
-      `SELECT id, mime_type, private_object_key
+      `SELECT id, mime_type, byte_size, upload_status, private_object_key
        FROM bookkaro.provider_documents
        WHERE id = $1 AND provider_id = $2`,
       [docId, providerId],
@@ -141,7 +142,21 @@ export class DocumentsController {
     }
 
     const doc = existing.rows[0]!;
-    const signatureValid = verifyMagicBytes(doc.mime_type, body.headerBytesBase64 ?? '');
+    if (doc.upload_status !== 'PENDING_UPLOAD')
+      throw new ConflictException('Upload has already been processed.');
+    const config = loadApiConfig();
+    if (!config.supabaseUrl || !config.supabaseServiceRoleKey)
+      throw new ServiceUnavailableException('Private storage unavailable.');
+    const storage = createClient(config.supabaseUrl, config.supabaseServiceRoleKey).storage;
+    const { data, error } = await storage
+      .from(config.privateEvidenceBucket)
+      .download(doc.private_object_key);
+    if (error || !data)
+      throw new BadRequestException('Upload could not be verified in private storage.');
+    const bytes = Buffer.from(await data.arrayBuffer());
+    const signatureValid =
+      bytes.length === Number(doc.byte_size) &&
+      verifyMagicBytes(doc.mime_type, bytes.subarray(0, 16).toString('base64'));
 
     if (!signatureValid) {
       await this.db.query(
@@ -160,7 +175,7 @@ export class DocumentsController {
       `UPDATE bookkaro.provider_documents
        SET upload_status = 'UPLOADED_UNVERIFIED', sha256_hex = $3, updated_at = now()
        WHERE id = $1 AND provider_id = $2`,
-      [docId, providerId, body.sha256Hex],
+      [docId, providerId, createHash('sha256').update(bytes).digest('hex')],
     );
 
     await this.audit.record({
@@ -207,6 +222,8 @@ export class DocumentsController {
 
     const doc = res.rows[0]!;
     const config = loadApiConfig();
+    if (doc.upload_status !== 'UPLOADED_UNVERIFIED' && doc.upload_status !== 'VALIDATED')
+      throw new ConflictException('Document unavailable for download.');
     let signedUrl: string | null = null;
     if (config.supabaseUrl && config.supabaseServiceRoleKey) {
       const supabase = createClient(config.supabaseUrl, config.supabaseServiceRoleKey);
@@ -216,6 +233,7 @@ export class DocumentsController {
       signedUrl = signed.data?.signedUrl ?? null;
     }
 
+    if (!signedUrl) throw new ServiceUnavailableException('Private download unavailable.');
     await this.audit.record({
       actorId: principal.userId,
       actorRole: matchedRole,

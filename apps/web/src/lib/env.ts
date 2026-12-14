@@ -3,7 +3,6 @@ import { DEFAULT_PLANNING_CITY } from '@bookkaro/contracts';
 export interface WebPublicConfig {
   appName: string;
   defaultCity: string;
-  apiBaseUrl: string;
   enableDemoFixtures: boolean;
   supabaseUrl: string | null;
   supabaseAnonKey: string | null;
@@ -15,7 +14,7 @@ export function loadWebPublicConfig(): WebPublicConfig {
   const explicitDemoFlag = process.env.NEXT_PUBLIC_ENABLE_DEMO_FIXTURES;
 
   // Production mode must never silently publish demonstration fixtures.
-  const enableDemoFixtures = isProd ? explicitDemoFlag === 'true' : explicitDemoFlag !== 'false';
+  const enableDemoFixtures = !isProd && explicitDemoFlag !== 'false';
 
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const rawAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -25,7 +24,6 @@ export function loadWebPublicConfig(): WebPublicConfig {
   return {
     appName: process.env.NEXT_PUBLIC_APP_NAME ?? 'BOOKKARO',
     defaultCity: process.env.NEXT_PUBLIC_DEFAULT_CITY ?? DEFAULT_PLANNING_CITY,
-    apiBaseUrl: process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000/v1',
     enableDemoFixtures,
     supabaseUrl,
     supabaseAnonKey,
@@ -39,8 +37,15 @@ export function loadWebPublicConfig(): WebPublicConfig {
 export function sanitizeInternalReturnUrl(rawNext: string | null | undefined): string {
   if (!rawNext || typeof rawNext !== 'string') return '/';
   const trimmed = rawNext.trim();
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\') ||
+    Array.from(trimmed).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+  ) {
     return '/';
   }
-  return trimmed;
+  const url = new URL(trimmed, 'https://bookkaro.invalid');
+  if (url.origin !== 'https://bookkaro.invalid' || url.pathname.startsWith('//')) return '/';
+  return url.pathname + url.search + url.hash;
 }

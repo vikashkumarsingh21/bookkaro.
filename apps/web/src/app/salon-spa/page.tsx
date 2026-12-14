@@ -1,12 +1,32 @@
+import { PublishedDiscovery, type SearchValues } from '../../components/PublishedDiscovery';
 import { Suspense } from 'react';
 import { CardSkeleton } from '@bookkaro/ui';
 import { loadWebPublicConfig } from '../../lib/env';
 import { CategoryDiscoveryClient } from '../../components/CategoryDiscoveryClient';
 
-export default function SalonSpaPage() {
+export default async function SalonSpaPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchValues>;
+}) {
   const config = loadWebPublicConfig();
+  if (!config.enableDemoFixtures)
+    return (
+      <PublishedDiscovery
+        category="SALON_APPOINTMENT"
+        title="Salon & Spa"
+        defaultCity={config.defaultCity}
+        values={await searchParams}
+      />
+    );
   return (
-    <Suspense fallback={<div style={{ padding: '32px' }}><CardSkeleton /></div>}>
+    <Suspense
+      fallback={
+        <div style={{ padding: '32px' }}>
+          <CardSkeleton />
+        </div>
+      }
+    >
       <CategoryDiscoveryClient category="SALON_APPOINTMENT" defaultCity={config.defaultCity} />
     </Suspense>
   );

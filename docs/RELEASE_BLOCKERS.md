@@ -1,5 +1,7 @@
 # BOOKKARO Release Blockers (Milestone 13 Assessment)
 
+This milestone assessment predates the December 13 database and HTTP verification. See the [current release review](PRODUCTION_REVIEW.md) for results and outstanding work.
+
 1. **No Live PostgreSQL + PostGIS Instance (`P0` Verification Blocker)**:
    - Local environment lacks `psql`, `docker`, `supabase` CLI, and `.env` (`MIGRATION_DATABASE_URL` / `DATABASE_URL`).
    - Blocks `npm run db:migrate` (`0001`–`0025`), `npm run test:live-db` (`NFR-007` 100-connection barrier concurrency), and `NFR-011` (live RLS).

@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "BOOKKARO local-service discovery and booking marketplace (Milestone 1 Foundation)",
+  "description": "BOOKKARO three-category booking marketplace",
   "workspaces": [
     "apps/*",
     "packages/*"
@@ -13,12 +13,16 @@
     "lint": "eslint \"apps/*/src/**/*.{ts,tsx}\" \"packages/*/src/**/*.{ts,tsx}\" \"tests/**/*.ts\"",
     "format:check": "prettier --check \"apps/**/*.{ts,tsx,css,json}\" \"packages/**/*.{ts,tsx,css,json}\"",
     "build": "npm run build --workspace=@bookkaro/contracts && npm run build --workspace=@bookkaro/ui && npm run build --workspace=@bookkaro/api && npm run build --workspace=@bookkaro/worker && npm run build --workspace=@bookkaro/web",
-    "dev:web": "npm run dev --workspace=@bookkaro/web",
+    "dev:web": "npm run build:worker && npm run build -w @bookkaro/ui && npm run dev -w @bookkaro/web",
     "dev:api": "npm run dev --workspace=@bookkaro/api",
     "dev:worker": "npm run dev --workspace=@bookkaro/worker",
     "db:migrate": "node --experimental-strip-types database/scripts/migrate.ts",
     "test:live-db": "node --experimental-strip-types tests/live-db-concurrency-rls.test.ts",
-    "test:smoke": "node --experimental-strip-types tests/smoke.test.ts && node --experimental-strip-types tests/milestone2-security.test.ts && node --experimental-strip-types tests/milestone3-catalogue.test.ts && node --experimental-strip-types tests/milestone4-booking.test.ts && node --experimental-strip-types tests/milestone5-lifecycle.test.ts && node --experimental-strip-types tests/milestone6-comm-trust.test.ts && node --experimental-strip-types tests/milestone7-commercial-billing.test.ts && node --experimental-strip-types tests/milestone8-ops-analytics.test.ts && node --experimental-strip-types tests/milestone9-qa-security.test.ts"
+    "test:smoke": "node --experimental-strip-types tests/smoke.test.ts && node --experimental-strip-types tests/milestone2-security.test.ts && node --experimental-strip-types tests/milestone3-catalogue.test.ts && node --experimental-strip-types tests/milestone4-booking.test.ts && node --experimental-strip-types tests/milestone5-lifecycle.test.ts && node --experimental-strip-types tests/milestone6-comm-trust.test.ts && node --experimental-strip-types tests/milestone7-commercial-billing.test.ts && node --experimental-strip-types tests/milestone8-ops-analytics.test.ts && node --experimental-strip-types tests/milestone9-qa-security.test.ts",
+    "build:web": "npm run build",
+    "build:worker": "npm run build -w @bookkaro/contracts && npm run build -w @bookkaro/api && npm run build -w @bookkaro/worker",
+    "test:booking-flow": "node tests/live-booking-flow.test.mjs",
+    "test:unified": "node tests/unified-web.test.mjs"
   },
   "devDependencies": {
     "@eslint/js": "9.17.0",
@@ -29,7 +33,7 @@
     "typescript-eslint": "8.18.1"
   },
   "engines": {
-    "node": ">=22.0.0",
+    "node": ">=22.17.0",
     "npm": ">=10.0.0"
   }
 }

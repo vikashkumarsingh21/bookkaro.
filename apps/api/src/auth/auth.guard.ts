@@ -65,6 +65,15 @@ export class SupabaseAuthGuard implements CanActivate {
       });
     }
 
+    // Standard Supabase JWTs omit phone_confirmed_at. Verify the current Auth record.
+    if (claims.phone && !claims.phoneVerified) {
+      const confirmed = await this.db.query(
+        "SELECT 1 FROM auth.users WHERE id=$1 AND phone_confirmed_at IS NOT NULL AND ltrim(phone, '+')=ltrim($2, '+')",
+        [claims.sub, claims.phone],
+      );
+      claims.phoneVerified = confirmed.rows.length === 1;
+    }
+
     // Load authoritative profile, revocation timestamp, platform roles, and memberships
     const profileRes = await this.db.query<{
       id: string;
@@ -79,7 +88,7 @@ export class SupabaseAuthGuard implements CanActivate {
     );
 
     let accountStatus: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED' = 'ACTIVE';
-    let phoneE164 = claims.phone;
+    let phoneE164 = claims.phone || null;
 
     if (profileRes.rows.length === 0) {
       // Auto-provision customer profile row on first valid Supabase Auth request
@@ -87,13 +96,12 @@ export class SupabaseAuthGuard implements CanActivate {
         `INSERT INTO bookkaro.profiles (id, phone_e164, phone_verified_at, status)
          VALUES ($1, $2, $3, 'ACTIVE')
          ON CONFLICT (id) DO NOTHING`,
-        [claims.sub, claims.phone, claims.phoneVerified ? new Date().toISOString() : null],
+        [claims.sub, claims.phone || null, claims.phoneVerified ? new Date().toISOString() : null],
       );
     } else {
       const row = profileRes.rows[0]!;
       accountStatus = row.status;
-      phoneE164 = row.phone_e164 ?? claims.phone;
-
+      phoneE164 = claims.phone || row.phone_e164;
       const revokedBeforeSec = Math.floor(new Date(row.revoked_before).getTime() / 1000);
       if (claims.iat < revokedBeforeSec) {
         throw new UnauthorizedException({
@@ -106,6 +114,12 @@ export class SupabaseAuthGuard implements CanActivate {
           code: 'FORBIDDEN',
           message: 'Account is suspended or deactivated.',
         });
+      }
+      if (claims.phoneVerified && claims.phone && row.phone_e164 !== claims.phone) {
+        await this.db.query(
+          'UPDATE bookkaro.profiles SET phone_e164=$2,phone_verified_at=now(),updated_at=now() WHERE id=$1',
+          [claims.sub, claims.phone],
+        );
       }
     }
 

@@ -18,6 +18,9 @@ import type {
   RecordFulfilmentDto,
   SubmitFinalBillDto,
 } from '@bookkaro/contracts';
+import { eligibleUnits } from './candidates.js';
+import { quoteSelection } from './review.js';
+import type { CategoryBookingRequest } from '@bookkaro/contracts';
 import type { PoolClient } from 'pg';
 import { AuditService } from '../audit/audit.service.js';
 import { authorizeOrThrow } from '../auth/auth.guard.js';
@@ -49,6 +52,9 @@ export class LifecycleService {
     idempotencyKey: string,
     payloadHash: string,
   ): Promise<{ replay: unknown | null }> {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 1))', [
+      JSON.stringify([principalId, operation, idempotencyKey]),
+    ]);
     const existing = await client.query<{
       payload_hash: string;
       status: string;
@@ -204,12 +210,15 @@ export class LifecycleService {
 
       await this.acquireBranchLock(client, booking.branch_id);
 
-      const nowRes = await client.query<{ now: Date }>(`SELECT now() AS now`);
+      const nowRes = await client.query<{ now: Date }>(`SELECT clock_timestamp() AS now`);
       const dbNow = new Date(nowRes.rows[0]!.now);
 
       if (booking.state === 'CONFIRMED') {
         // In-progress hotel stays cannot be blanket-cancelled without explicit departure/exception workflow
-        if (booking.category_code === 'HOTEL_STAY' && dbNow.getTime() >= booking.starts_at.getTime()) {
+        if (
+          booking.category_code === 'HOTEL_STAY' &&
+          dbNow.getTime() >= booking.starts_at.getTime()
+        ) {
           const arrivalRes = await client.query(
             `SELECT 1 FROM bookkaro.booking_fulfilment_events
              WHERE booking_id = $1 AND event_kind = 'HOTEL_ARRIVAL'`,
@@ -365,12 +374,13 @@ export class LifecycleService {
         category_code: LaunchCategory;
         state: string;
         version: number;
+        timezone_snapshot: string;
         selection_json: Record<string, unknown>;
         price_snapshot: Record<string, unknown>;
         policy_snapshot: Record<string, unknown>;
       }>(
         `SELECT id, customer_id, provider_id, branch_id, category_code, state, version,
-                selection_json, price_snapshot, policy_snapshot
+                timezone_snapshot, selection_json, price_snapshot, policy_snapshot
          FROM bookkaro.bookings WHERE id = $1`,
         [bookingId],
       );
@@ -407,13 +417,30 @@ export class LifecycleService {
         });
       }
 
-      const revisedPrice = booking.price_snapshot;
+      const proposed = await quoteSelection(
+        client,
+        booking.provider_id,
+        booking.branch_id,
+        dto.proposedSelection,
+        booking.timezone_snapshot,
+      );
+      const revisedPrice = {
+        currency: 'INR',
+        amountMinor: proposed.totalMinor,
+        offer: proposed.offer,
+        start: proposed.startsAt.toISOString(),
+        end: proposed.endsAt.toISOString(),
+      };
+      const revisedPolicy = {
+        id: proposed.offer.policy_version_id,
+        terms_json: proposed.offer.terms,
+      };
       const quoteHash = hashCanonicalPayload({
         bookingId: booking.id,
         baseBookingVersion: booking.version,
         proposedSelection: dto.proposedSelection,
         revisedPrice,
-        revisedPolicy: booking.policy_snapshot,
+        revisedPolicy,
       });
 
       const ins = await client.query<{ id: string; expires_at: Date }>(
@@ -428,8 +455,8 @@ export class LifecycleService {
          ) VALUES (
            $1, $2, $3, $4, 1, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10,
            now() + interval '24 hours', $11,
-           $12, CASE WHEN $12 IS NOT NULL THEN now() ELSE NULL END,
-           $13, CASE WHEN $13 IS NOT NULL THEN now() ELSE NULL END,
+           $12, CASE WHEN $12::uuid IS NOT NULL THEN now() ELSE NULL END,
+           $13, CASE WHEN $13::uuid IS NOT NULL THEN now() ELSE NULL END,
            'PENDING_APPROVAL', $14
          )
          RETURNING id, expires_at`,
@@ -442,7 +469,7 @@ export class LifecycleService {
           JSON.stringify(booking.selection_json),
           JSON.stringify(dto.proposedSelection),
           JSON.stringify(revisedPrice),
-          JSON.stringify(booking.policy_snapshot),
+          JSON.stringify(revisedPolicy),
           quoteHash,
           principal.userId,
           isCustomer ? principal.userId : null,
@@ -568,9 +595,9 @@ export class LifecycleService {
       await client.query(
         `UPDATE bookkaro.booking_amendments
          SET customer_approved_by = $2,
-             customer_approved_at = CASE WHEN $2 IS NOT NULL AND customer_approved_at IS NULL THEN now() ELSE customer_approved_at END,
+             customer_approved_at = CASE WHEN $2::uuid IS NOT NULL AND customer_approved_at IS NULL THEN now() ELSE customer_approved_at END,
              provider_approved_by = $3,
-             provider_approved_at = CASE WHEN $3 IS NOT NULL AND provider_approved_at IS NULL THEN now() ELSE provider_approved_at END,
+             provider_approved_at = CASE WHEN $3::uuid IS NOT NULL AND provider_approved_at IS NULL THEN now() ELSE provider_approved_at END,
              status = $4,
              amendment_version = $5,
              updated_at = now()
@@ -620,6 +647,7 @@ export class LifecycleService {
 
       const bRes = await client.query<{
         id: string;
+        timezone_snapshot: string;
         booking_ref: string;
         provider_id: string;
         branch_id: string;
@@ -627,7 +655,7 @@ export class LifecycleService {
         state: string;
         version: number;
       }>(
-        `SELECT id, booking_ref, provider_id, branch_id, category_code, state, version
+        `SELECT id, booking_ref, provider_id, branch_id, category_code, state, version, timezone_snapshot
          FROM bookkaro.bookings WHERE id = $1 FOR UPDATE`,
         [bookingId],
       );
@@ -667,7 +695,7 @@ export class LifecycleService {
       }
       const am = amRes.rows[0]!;
 
-      const nowRes = await client.query<{ now: Date }>(`SELECT now() AS now`);
+      const nowRes = await client.query<{ now: Date }>(`SELECT clock_timestamp() AS now`);
       const dbNowMs = new Date(nowRes.rows[0]!.now).getTime();
 
       if (booking.version !== expectedVersion || am.base_booking_version !== booking.version) {
@@ -695,6 +723,28 @@ export class LifecycleService {
         });
       }
 
+      const replacement = await quoteSelection(
+        client,
+        booking.provider_id,
+        booking.branch_id,
+        am.proposed_selection_json as unknown as CategoryBookingRequest,
+        booking.timezone_snapshot,
+      );
+      const approved = {
+        currency: 'INR',
+        amountMinor: replacement.totalMinor,
+        offer: replacement.offer,
+        start: replacement.startsAt.toISOString(),
+        end: replacement.endsAt.toISOString(),
+      };
+      if (
+        replacement.startsAt.getTime() <= dbNowMs ||
+        hashCanonicalPayload(approved) !== hashCanonicalPayload(am.revised_price_snapshot)
+      )
+        throw new ConflictException({
+          code: 'QUOTE_CHANGED_OR_EXPIRED',
+          message: 'Replacement terms changed. Review a new proposal.',
+        });
       if (booking.category_code === 'HOTEL_STAY') {
         const sel = am.proposed_selection_json as {
           roomTypeId: string;
@@ -715,7 +765,9 @@ export class LifecycleService {
           [booking.id],
         );
 
-        const oldMap = new Map(oldAllocs.rows.map((r) => [`${r.room_type_id}:${r.stay_date}`, r.units]));
+        const oldMap = new Map(
+          oldAllocs.rows.map((r) => [`${r.room_type_id}:${r.stay_date}`, r.units]),
+        );
         const newMap = new Map(newDates.map((d) => [`${sel.roomTypeId}:${d}`, sel.roomCount]));
         const unionKeys = Array.from(new Set([...oldMap.keys(), ...newMap.keys()])).sort();
 
@@ -779,38 +831,54 @@ export class LifecycleService {
             `INSERT INTO bookkaro.hotel_nightly_allocations (
                provider_id, branch_id, room_type_id, stay_date, booking_id, units
              ) VALUES ($1, $2, $3, $4::date, $5, $6)`,
-            [booking.provider_id, booking.branch_id, sel.roomTypeId, stayDate, booking.id, sel.roomCount],
+            [
+              booking.provider_id,
+              booking.branch_id,
+              sel.roomTypeId,
+              stayDate,
+              booking.id,
+              sel.roomCount,
+            ],
           );
         }
       } else {
         // Restaurant or Salon: atomically UPDATE existing active resource_reservations row
-        const sel = am.proposed_selection_json as {
-          appointmentDate?: string;
-          appointmentTime?: string;
-          reservationDate?: string;
-        };
-        const newStartIso = sel.appointmentDate
-          ? `${sel.appointmentDate}T${sel.appointmentTime ?? '11:00'}:00+05:30`
-          : `${sel.reservationDate ?? '2026-12-20'}T19:30:00+05:30`;
-        const newEndIso = new Date(new Date(newStartIso).getTime() + 60 * 60 * 1000).toISOString();
-
-        try {
-          await client.query(
-            `UPDATE bookkaro.resource_reservations
-             SET occupied_range = tstzrange($2::timestamptz, $3::timestamptz, '[)'),
-                 version = version + 1
-             WHERE booking_id = $1 AND released_at IS NULL`,
-            [booking.id, newStartIso, newEndIso],
-          );
-        } catch (err) {
-          if ((err as { code?: string })?.code === '23P01') {
-            throw new ConflictException({
-              code: 'INVENTORY_CONFLICT',
-              message: 'Replacement interval conflicts with another reservation or manual block.',
-            });
+        const candidates = await eligibleUnits(
+          client,
+          booking.category_code,
+          booking.branch_id,
+          am.proposed_selection_json,
+          new Date(replacement.startsAt.getTime() - replacement.bufferBefore * 60000),
+          new Date(replacement.endsAt.getTime() + replacement.bufferAfter * 60000),
+        );
+        let updated = false;
+        for (const candidate of candidates.rows) {
+          await client.query('SAVEPOINT replace_interval');
+          try {
+            const result = await client.query(
+              `UPDATE bookkaro.resource_reservations SET capacity_unit_id=$2,
+              occupied_range=tstzrange($3::timestamptz,$4::timestamptz,'[)'),version=version+1
+              WHERE booking_id=$1 AND released_at IS NULL`,
+              [
+                booking.id,
+                candidate.id,
+                new Date(replacement.startsAt.getTime() - replacement.bufferBefore * 60000),
+                new Date(replacement.endsAt.getTime() + replacement.bufferAfter * 60000),
+              ],
+            );
+            await client.query('RELEASE SAVEPOINT replace_interval');
+            updated = result.rowCount === 1;
+            break;
+          } catch (error) {
+            await client.query('ROLLBACK TO SAVEPOINT replace_interval');
+            if ((error as { code?: string }).code !== '23P01') throw error;
           }
-          throw err;
         }
+        if (!updated)
+          throw new ConflictException({
+            code: 'INVENTORY_CONFLICT',
+            message: 'Replacement capacity unavailable.',
+          });
       }
 
       const nextVersion = booking.version + 1;
@@ -819,15 +887,30 @@ export class LifecycleService {
          SET selection_json = $2::jsonb,
              price_snapshot = $3::jsonb,
              current_amendment_id = $4,
-             version = $5,
+             version = $5, starts_at=$6, ends_at=$7, policy_snapshot=$8, category_snapshot=$9,
              updated_at = now()
          WHERE id = $1`,
         [
           booking.id,
-          JSON.stringify(am.proposed_selection_json),
-          JSON.stringify(am.revised_price_snapshot),
+          JSON.stringify({
+            ...am.proposed_selection_json,
+            bufferBefore: replacement.bufferBefore,
+            bufferAfter: replacement.bufferAfter,
+          }),
+          JSON.stringify({ currency: 'INR', amountMinor: replacement.totalMinor }),
           am.id,
           nextVersion,
+          replacement.startsAt,
+          replacement.endsAt,
+          JSON.stringify({
+            id: replacement.offer.policy_version_id,
+            terms_json: replacement.offer.terms,
+          }),
+          JSON.stringify({
+            categoryFormVersion: replacement.offer.form_version,
+            ratePlanVersionId: replacement.offer.rate_id,
+            details: replacement.offer.details,
+          }),
         ],
       );
 
@@ -934,7 +1017,7 @@ export class LifecycleService {
         });
       }
 
-      const nowRes = await client.query<{ now: Date }>(`SELECT now() AS now`);
+      const nowRes = await client.query<{ now: Date }>(`SELECT clock_timestamp() AS now`);
       const dbNowMs = new Date(nowRes.rows[0]!.now).getTime();
       const eventTimeMs = new Date(dto.eventTimeIso).getTime();
 
@@ -1014,9 +1097,10 @@ export class LifecycleService {
         provider_id: string;
         branch_id: string;
         state: string;
+        version: number;
         price_snapshot: { amountMinor?: number };
       }>(
-        `SELECT id, provider_id, branch_id, state, price_snapshot
+        `SELECT id, provider_id, branch_id, state, version, price_snapshot
          FROM bookkaro.bookings WHERE id = $1 FOR UPDATE`,
         [bookingId],
       );
@@ -1032,6 +1116,10 @@ export class LifecycleService {
 
       if (replay) return replay;
 
+      if (booking.version !== dto.expectedVersion || booking.state !== 'CONFIRMED')
+        throw new ConflictException('Booking changed or is no longer confirmed.');
+      if (!Number.isSafeInteger(dto.finalAmountMinor) || dto.finalAmountMinor < 0)
+        throw new BadRequestException('Invalid final amount.');
       const origMinor = booking.price_snapshot?.amountMinor ?? 0;
       const ins = await client.query<{ id: string; version: number }>(
         `INSERT INTO bookkaro.booking_final_bills (
@@ -1060,7 +1148,12 @@ export class LifecycleService {
         ],
       );
 
+      await client.query(
+        'UPDATE bookkaro.bookings SET version=version+1,updated_at=now() WHERE id=$1',
+        [booking.id],
+      );
       const res = {
+        bookingVersion: booking.version + 1,
         billId: ins.rows[0]!.id,
         version: ins.rows[0]!.version,
         paymentReportLabel: 'PROVIDER_REPORTED_NOT_GATEWAY_VERIFIED',
@@ -1201,29 +1294,37 @@ export class LifecycleService {
       }
 
       const [nowRes, fulfilRes, billRes] = await Promise.all([
-        client.query<{ now: Date }>(`SELECT now() AS now`),
+        client.query<{ now: Date }>(`SELECT clock_timestamp() AS now`),
         client.query<{ event_kind: FulfilmentEventKind }>(
           `SELECT event_kind FROM bookkaro.booking_fulfilment_events WHERE booking_id = $1`,
           [booking.id],
         ),
         client.query<{
+          version: number;
           final_amount_minor: string;
           customer_acknowledged_at: Date | null;
           customer_bill_approved_at: Date | null;
         }>(
-          `SELECT final_amount_minor, customer_acknowledged_at, customer_bill_approved_at
+          `SELECT version, final_amount_minor, customer_acknowledged_at, customer_bill_approved_at
            FROM bookkaro.booking_final_bills WHERE booking_id = $1`,
           [booking.id],
         ),
       ]);
 
       const bill = billRes.rows[0];
+      const exception = dto.exceptionTicketId
+        ? await client.query(
+            `SELECT 1 FROM bookkaro.support_tickets WHERE id=$1 AND booking_id=$2
+         AND issue_type='EARLY_FULFILMENT_REVIEW' AND status='RESOLVED' AND resolution_code='APPROVED'`,
+            [dto.exceptionTicketId, booking.id],
+          )
+        : null;
       const check = validateCompletionEligibility({
         category: booking.category_code,
         fulfilmentKinds: fulfilRes.rows.map((r) => r.event_kind),
         scheduledServiceEndMs: booking.ends_at.getTime(),
         dbNowMs: new Date(nowRes.rows[0]!.now).getTime(),
-        hasExceptionTicket: Boolean(dto.exceptionTicketId),
+        hasExceptionTicket: Boolean(exception?.rows.length),
         originalEstimateMinor: booking.price_snapshot?.amountMinor ?? 0,
         finalAmountMinor: bill ? Number(bill.final_amount_minor) : null,
         customerBillApproved: Boolean(bill?.customer_bill_approved_at),
@@ -1267,6 +1368,20 @@ export class LifecycleService {
           JSON.stringify({
             bookingId: booking.id,
             bookingRef: booking.booking_ref,
+            completionVersion: nextVersion,
+            finalBillVersion: bill?.version ?? null,
+            expectedFinalBillVersion: bill?.version ?? null,
+            fulfilmentEvidenceVerified: true,
+            billComponents:
+              !bill || Number(bill.final_amount_minor) === booking.price_snapshot.amountMinor
+                ? {
+                    [booking.category_code === 'HOTEL_STAY'
+                      ? 'stayChargeMinor'
+                      : booking.category_code === 'RESTAURANT_TABLE'
+                        ? 'reservationChargeMinor'
+                        : 'serviceChargeMinor']: booking.price_snapshot.amountMinor,
+                  }
+                : null,
             finalAmountMinor: bill ? Number(bill.final_amount_minor) : null,
           }),
         ],
@@ -1357,7 +1472,7 @@ export class LifecycleService {
       }
 
       const [nowRes, fulfilRes] = await Promise.all([
-        client.query<{ now: Date }>(`SELECT now() AS now`),
+        client.query<{ now: Date }>(`SELECT clock_timestamp() AS now`),
         client.query<{ event_kind: FulfilmentEventKind }>(
           `SELECT event_kind FROM bookkaro.booking_fulfilment_events WHERE booking_id = $1`,
           [booking.id],

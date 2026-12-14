@@ -44,9 +44,16 @@ export class AvailabilityService {
           message: 'checkInDate and checkOutDate are required for hotel availability.',
         });
       }
-      const dates = enumerateStayDates(params.checkInDate, params.checkOutDate);
+      let dates: string[];
+      try {
+        dates = enumerateStayDates(params.checkInDate, params.checkOutDate);
+      } catch {
+        throw new BadRequestException('Invalid stay dates.');
+      }
       const roomCount = params.roomCount ?? 1;
 
+      if (!Number.isSafeInteger(roomCount) || roomCount < 1)
+        throw new BadRequestException('Invalid room count.');
       const roomsRes = await this.db.query<{
         id: string;
         name: string;
@@ -92,6 +99,8 @@ export class AvailabilityService {
 
     if (branch.primary_category === 'RESTAURANT_TABLE') {
       const partySize = params.partySize ?? 2;
+      if (!Number.isSafeInteger(partySize) || partySize < 1)
+        throw new BadRequestException('Invalid party size.');
       const sessionsRes = await this.db.query<{
         id: string;
         label: string;

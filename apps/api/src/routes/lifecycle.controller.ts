@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  NotFoundException,
   Headers,
   Param,
   Post,
@@ -23,7 +24,11 @@ import type {
   ResolveSupportTicketDto,
   SubmitFinalBillDto,
 } from '@bookkaro/contracts';
-import { SupabaseAuthGuard, type RequestWithPrincipal } from '../auth/auth.guard.js';
+import {
+  authorizeOrThrow,
+  SupabaseAuthGuard,
+  type RequestWithPrincipal,
+} from '../auth/auth.guard.js';
 import { LifecycleService } from '../booking/lifecycle.service.js';
 import { TicketsService } from '../booking/tickets.service.js';
 import { DatabaseService } from '../db/database.service.js';
@@ -68,7 +73,19 @@ export class LifecycleController {
   }
 
   @Get('bookings/:bookingId/amendments')
-  async listAmendments(@Param('bookingId') bookingId: string) {
+  async listAmendments(@Req() req: RequestWithPrincipal, @Param('bookingId') bookingId: string) {
+    const booking = (
+      await this.db.query(
+        'SELECT customer_id,provider_id,branch_id FROM bookkaro.bookings WHERE id=$1',
+        [bookingId],
+      )
+    ).rows[0];
+    if (!booking) throw new NotFoundException('Booking not found.');
+    if (booking.customer_id !== req.principal!.userId)
+      authorizeOrThrow(req.principal!, 'BOOKING_READ', {
+        providerId: booking.provider_id,
+        branchId: booking.branch_id,
+      });
     const res = await this.db.query(
       `SELECT id, amendment_version, base_booking_version, proposed_selection_json,
               revised_price_snapshot, quote_hash, status, expires_at, created_at

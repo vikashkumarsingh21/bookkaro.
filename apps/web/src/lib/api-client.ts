@@ -1,5 +1,4 @@
 import type { ApiErrorEnvelope } from '@bookkaro/contracts';
-import { loadWebPublicConfig } from './env';
 
 export async function callDomainApi<T>(
   path: string,
@@ -10,7 +9,6 @@ export async function callDomainApi<T>(
     body?: unknown;
   } = {},
 ): Promise<{ ok: true; data: T } | { ok: false; status: number; error: ApiErrorEnvelope }> {
-  const config = loadWebPublicConfig();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -21,15 +19,29 @@ export async function callDomainApi<T>(
     headers['Idempotency-Key'] = options.idempotencyKey;
   }
 
-  const response = await fetch(`${config.apiBaseUrl}${path}`, {
-    method: options.method ?? 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-    cache: 'no-store',
-  });
+  let response: Response;
+  try {
+    response = await fetch(`/v1${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(35000),
+    });
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      error: {
+        code: 'TEMPORARILY_UNAVAILABLE',
+        message: 'Could not reach BOOKKARO. Please retry.',
+        correlationId: 'client-network',
+      },
+    };
+  }
 
   const payload = (await response.json().catch(() => null)) as T | ApiErrorEnvelope | null;
-  if (!response.ok) {
+  if (!response.ok || payload === null) {
     return {
       ok: false,
       status: response.status,

@@ -1,13 +1,9 @@
-import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { runTick } from './tick.js';
 import pg from 'pg';
 import { getWorkerStatus, loadWorkerConfig } from './config.js';
 
 const { Pool } = pg;
-import { expireOverdueAmendments, expireOverdueRequests } from './expiry-job.js';
-import { claimAndProcessOutboxBatch } from './outbox-processor.js';
-import { scheduleProviderReminders } from './reminder-job.js';
-import { processBillingCatchUpBatch } from './billing-consumer.js';
-
 async function main(): Promise<void> {
   const config = loadWorkerConfig();
   const status = getWorkerStatus(config);
@@ -15,48 +11,23 @@ async function main(): Promise<void> {
 
   const dbUrl = process.env.DATABASE_URL;
   if (!config.databaseConfigured || !dbUrl) {
+    if (process.env.NODE_ENV === 'production') throw new Error('Worker requires DATABASE_URL.');
     console.log('Worker idle: DATABASE_URL not configured.');
     return;
   }
 
   const pool = new Pool({ connectionString: dbUrl, max: 4 });
-  const workerId = `worker-${randomUUID().slice(0, 8)}`;
-
-  const runTick = async () => {
-    try {
-      const expired = await expireOverdueRequests(pool, 50);
-      const expiredAmendments = await expireOverdueAmendments(pool, 50);
-      const reminders = await scheduleProviderReminders(pool, 10);
-      const billingCatchUp = await processBillingCatchUpBatch(pool, 25);
-      const outbox = await claimAndProcessOutboxBatch(
-        pool,
-        workerId,
-        'INTERNAL_LOG_CONSUMER',
-        async (ev) => {
-          console.log(`[outbox] processed ${ev.event_type} aggregate=${ev.aggregate_id}`);
-        },
-        25,
-      );
-      if (
-        expired > 0 ||
-        expiredAmendments > 0 ||
-        reminders.scheduled > 0 ||
-        billingCatchUp.scanned > 0 ||
-        outbox.claimed > 0
-      ) {
-        console.log(
-          JSON.stringify({ workerId, expired, expiredAmendments, reminders, billingCatchUp, outbox }),
-        );
-      }
-    } catch (err) {
-      console.error('Worker tick error:', err);
+  const stop = new AbortController();
+  process.once('SIGTERM', () => stop.abort());
+  process.once('SIGINT', () => stop.abort());
+  try {
+    while (!stop.signal.aborted) {
+      await runTick(pool).catch((error) => console.error('Worker tick error:', error));
+      await delay(config.pollIntervalMs, undefined, { signal: stop.signal }).catch(() => {});
     }
-  };
-
-  await runTick();
-  setInterval(() => {
-    void runTick();
-  }, config.pollIntervalMs);
+  } finally {
+    await pool.end();
+  }
 }
 
 void main();

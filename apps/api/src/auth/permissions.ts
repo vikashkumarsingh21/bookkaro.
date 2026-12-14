@@ -1,8 +1,4 @@
-import type {
-  AuthenticatedPrincipal,
-  PermissionAction,
-  PlatformRole,
-} from '@bookkaro/contracts';
+import type { AuthenticatedPrincipal, PermissionAction, PlatformRole } from '@bookkaro/contracts';
 
 export interface AuthorizationScope {
   providerId?: string;
@@ -15,6 +11,9 @@ export type AuthorizationDecision =
   | { allowed: false; reason: 'ACCOUNT_INACTIVE' | 'MFA_REQUIRED' | 'FORBIDDEN' };
 
 const PRIVILEGED_PLATFORM_ACTIONS = new Set<PermissionAction>([
+  'ANALYTICS_READ',
+  'EXPORT_CREATE',
+  'EXPORT_DOWNLOAD',
   'DOCUMENT_REVIEW',
   'TICKET_REVIEW',
   'SUPPORT_INTERNAL_NOTE',
@@ -77,9 +76,27 @@ const PLATFORM_ACTION_ROLES: Partial<Record<PermissionAction, PlatformRole[]>> =
   CONTENT_PUBLISH: ['SUPER_ADMIN'],
   CONFIG_MANAGE: ['SUPER_ADMIN'],
   PROVIDER_OFFBOARD: ['VERIFICATION_ADMIN', 'SUPER_ADMIN'],
-  EXPORT_CREATE: ['SALES_ONBOARDING', 'SUPPORT_AGENT', 'FINANCE_ADMIN', 'VERIFICATION_ADMIN', 'SUPER_ADMIN'],
-  EXPORT_DOWNLOAD: ['SALES_ONBOARDING', 'SUPPORT_AGENT', 'FINANCE_ADMIN', 'VERIFICATION_ADMIN', 'SUPER_ADMIN'],
-  ANALYTICS_READ: ['SALES_ONBOARDING', 'SUPPORT_AGENT', 'FINANCE_ADMIN', 'VERIFICATION_ADMIN', 'SUPER_ADMIN'],
+  EXPORT_CREATE: [
+    'SALES_ONBOARDING',
+    'SUPPORT_AGENT',
+    'FINANCE_ADMIN',
+    'VERIFICATION_ADMIN',
+    'SUPER_ADMIN',
+  ],
+  EXPORT_DOWNLOAD: [
+    'SALES_ONBOARDING',
+    'SUPPORT_AGENT',
+    'FINANCE_ADMIN',
+    'VERIFICATION_ADMIN',
+    'SUPER_ADMIN',
+  ],
+  ANALYTICS_READ: [
+    'SALES_ONBOARDING',
+    'SUPPORT_AGENT',
+    'FINANCE_ADMIN',
+    'VERIFICATION_ADMIN',
+    'SUPER_ADMIN',
+  ],
   AUDIT_READ: ['VERIFICATION_ADMIN', 'SUPPORT_AGENT', 'FINANCE_ADMIN', 'SUPER_ADMIN'],
   ADMIN_OVERRIDE: ['SUPER_ADMIN'],
 };
@@ -151,6 +168,8 @@ export function evaluateAuthorization(
         action === 'INVITATION_REVOKE' ||
         action === 'DOCUMENT_UPLOAD' ||
         action === 'DOCUMENT_DOWNLOAD' ||
+        action === 'EXPORT_CREATE' ||
+        action === 'EXPORT_DOWNLOAD' ||
         action === 'CATALOGUE_MANAGE' ||
         action === 'VERIFICATION_SUBMIT' ||
         action === 'PUBLICATION_MANAGE' ||
@@ -175,6 +194,8 @@ export function evaluateAuthorization(
         (matchesBranch &&
           (action === 'BRANCH_READ' ||
             action === 'BRANCH_UPDATE' ||
+            action === 'EXPORT_CREATE' ||
+            action === 'EXPORT_DOWNLOAD' ||
             action === 'CATALOGUE_MANAGE' ||
             action === 'BOOKING_READ' ||
             action === 'BOOKING_DECIDE' ||
