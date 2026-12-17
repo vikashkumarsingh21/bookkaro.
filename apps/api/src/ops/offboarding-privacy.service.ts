@@ -211,6 +211,21 @@ export class OffboardingPrivacyService {
     return res.rows[0];
   }
 
+  async listSavedProviders(principal: AuthenticatedPrincipal) {
+    authorizeOrThrow(principal, 'PROFILE_READ_OWN', { targetUserId: principal.userId });
+    const res = await this.db.query(
+      `SELECT csp.provider_id, csp.created_at,
+              p.legal_name, p.trade_name, p.status,
+              (p.status = 'PUBLISHED') AS bookable
+       FROM bookkaro.customer_saved_providers csp
+       JOIN bookkaro.providers p ON p.id = csp.provider_id
+       WHERE csp.customer_id = $1
+       ORDER BY csp.created_at DESC`,
+      [principal.userId],
+    );
+    return { savedProviders: res.rows };
+  }
+
   async toggleSavedProvider(
     principal: AuthenticatedPrincipal,
     providerId: string,

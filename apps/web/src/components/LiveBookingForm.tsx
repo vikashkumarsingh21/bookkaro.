@@ -44,6 +44,8 @@ export function LiveBookingForm({
   const [rooms, setRooms] = useState(Number(initial.rooms) || 1);
   const [people, setPeople] = useState(Number(initial.partySize) || 1);
   const [children, setChildren] = useState(Number(initial.children) || 0);
+  const [seatingPreference, setSeatingPreference] = useState('ANY');
+  const [staffPreference, setStaffPreference] = useState('ANY');
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -72,7 +74,7 @@ export function LiveBookingForm({
             sessionId: offerId,
             reservationDate: date,
             partySize: people,
-            seatingPreference: '',
+            seatingPreference,
           }
         : {
             ...base,
@@ -80,7 +82,7 @@ export function LiveBookingForm({
             serviceId: offerId,
             appointmentDate: date,
             appointmentTime: time,
-            staffPreference: '',
+            staffPreference,
           };
   let amount: number | null = null;
   let validation = '';
@@ -217,11 +219,39 @@ export function LiveBookingForm({
             />
           </label>
         )}
-        {offer.category === 'SALON_APPOINTMENT' && (
+        {offer.category === 'RESTAURANT_TABLE' && (
           <label>
-            Appointment time
-            <input required type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+            Seating preference (not guaranteed)
+            <select
+              value={seatingPreference}
+              onChange={(e) => setSeatingPreference(e.target.value)}
+            >
+              <option value="ANY">Any available table</option>
+              <option value="INDOOR">Indoor dining</option>
+              <option value="OUTDOOR">Outdoor / patio</option>
+              <option value="QUIET">Quiet corner</option>
+            </select>
           </label>
+        )}
+        {offer.category === 'SALON_APPOINTMENT' && (
+          <>
+            <label>
+              Appointment time
+              <input required type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+            </label>
+            <label>
+              Staff preference
+              <select
+                value={staffPreference}
+                onChange={(e) => setStaffPreference(e.target.value)}
+              >
+                <option value="ANY">Any eligible staff member</option>
+                <option value="SENIOR">Senior specialist (if available)</option>
+                <option value="FEMALE">Female specialist</option>
+                <option value="MALE">Male specialist</option>
+              </select>
+            </label>
+          </>
         )}
         {d.duration && (
           <p>

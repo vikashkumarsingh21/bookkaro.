@@ -21,6 +21,7 @@ import {
   SupabaseAuthGuard,
   type RequestWithPrincipal,
 } from '../auth/auth.guard.js';
+import { RateLimitGuard } from '../auth/rate-limit.guard.js';
 import { AvailabilityService } from '../booking/availability.service.js';
 import { BookingEngineService } from '../booking/booking-engine.service.js';
 import { DatabaseService } from '../db/database.service.js';
@@ -55,7 +56,7 @@ export class BookingController {
   }
 
   @Post('bookings')
-  @UseGuards(SupabaseAuthGuard)
+  @UseGuards(SupabaseAuthGuard, RateLimitGuard)
   async createBooking(
     @Req() req: RequestWithPrincipal,
     @Headers('idempotency-key') idempotencyKey: string | undefined,
@@ -214,9 +215,16 @@ export class BookingController {
     @Req() req: RequestWithPrincipal,
     @Param('providerId') providerId: string,
     @Param('branchId') branchId: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
     @Body() body: CreateManualBlockDto,
   ) {
-    return this.engine.createManualBlock(req.principal!, providerId, branchId, body);
+    return this.engine.createManualBlock(
+      req.principal!,
+      providerId,
+      branchId,
+      body,
+      idempotencyKey?.trim(),
+    );
   }
 
   @Get('providers/:providerId/branches/:branchId/blocks')

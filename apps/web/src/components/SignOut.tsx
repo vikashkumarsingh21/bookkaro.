@@ -10,19 +10,14 @@ export function SignOut() {
     setBusy(true);
     try {
       const auth = createSupabaseBrowserClient()?.auth;
-      if (!auth) return;
-      const token = (await auth.getSession()).data.session?.access_token;
-      if (token) {
-        const revoked = await callDomainApi('/auth/logout', { method: 'POST', accessToken: token });
-        if (!revoked.ok && revoked.status !== 401) {
-          setMessage('Could not revoke your session. Retry sign out.');
-          return;
-        }
-      }
-      const { error } = await auth.signOut();
-      if (error) {
-        setMessage('Sign out could not finish. Please retry.');
+      const token = auth ? (await auth.getSession()).data.session?.access_token : undefined;
+      const revoked = await callDomainApi('/auth/logout', { method: 'POST', accessToken: token });
+      if (!revoked.ok && revoked.status !== 401) {
+        setMessage('Could not revoke your session. Retry sign out.');
         return;
+      }
+      if (auth) {
+        await auth.signOut();
       }
       window.location.assign('/');
     } finally {

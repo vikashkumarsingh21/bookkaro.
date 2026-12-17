@@ -423,6 +423,135 @@ export class CatalogueController {
     return { table: res.rows[0] };
   }
 
+  @Put('providers/:providerId/branches/:branchId/restaurant/tables/:tableId')
+  async updateRestaurantTable(
+    @Req() req: RequestWithPrincipal,
+    @Param('providerId') providerId: string,
+    @Param('branchId') branchId: string,
+    @Param('tableId') tableId: string,
+    @Body()
+    body: {
+      expectedVersion: number;
+      label?: string;
+      seatingCapacity?: number;
+      seatingZone?: string;
+      status?: 'ACTIVE' | 'INACTIVE';
+    },
+  ) {
+    const principal = req.principal!;
+    const matchedRole = authorizeOrThrow(principal, 'CATALOGUE_MANAGE', { providerId, branchId });
+
+    if (
+      body.seatingCapacity !== undefined &&
+      (!Number.isInteger(body.seatingCapacity) || body.seatingCapacity < 1)
+    ) {
+      throw new BadRequestException({
+        code: 'VALIDATION_FAILED',
+        message: 'seatingCapacity must be a positive integer.',
+      });
+    }
+
+    const updated = await this.db.withTransaction(async (client) => {
+      const cur = await client.query<{
+        id: string;
+        label: string;
+        seating_capacity: number;
+        status: string;
+        version: number;
+      }>(
+        `SELECT id, label, seating_capacity, status, version
+         FROM bookkaro.restaurant_tables
+         WHERE id = $1 AND provider_id = $2 AND branch_id = $3
+         FOR UPDATE`,
+        [tableId, providerId, branchId],
+      );
+      if (cur.rows.length === 0) {
+        throw new ConflictException({ code: 'NOT_FOUND', message: 'Restaurant table not found.' });
+      }
+      const existing = cur.rows[0]!;
+      if (existing.version !== body.expectedVersion) {
+        throw new ConflictException({
+          code: 'VERSION_CONFLICT',
+          message: 'Restaurant table version mismatch.',
+          currentVersion: existing.version,
+        });
+      }
+
+      const nextCapacity = body.seatingCapacity ?? existing.seating_capacity;
+      const nextStatus = body.status ?? existing.status;
+
+      if (nextCapacity < existing.seating_capacity || nextStatus === 'INACTIVE') {
+        const activeConflict = await client.query<{ booking_id: string }>(
+          `SELECT rr.booking_id
+           FROM bookkaro.resource_reservations rr
+           JOIN bookkaro.capacity_units cu ON cu.id = rr.capacity_unit_id
+           JOIN bookkaro.bookings b ON b.id = rr.booking_id
+           WHERE cu.branch_id = $1
+             AND cu.kind = 'TABLE'
+             AND cu.label = $2
+             AND rr.released_at IS NULL
+             AND b.state = 'CONFIRMED'
+             AND b.ends_at > now()
+             AND (
+               $3 = 'INACTIVE'
+               OR COALESCE((b.selection_json->>'partySize')::int, 1) > $4
+             )
+           LIMIT 1`,
+          [branchId, existing.label, nextStatus, nextCapacity],
+        );
+        if (activeConflict.rows.length > 0) {
+          throw new ConflictException({
+            code: 'STATE_CONFLICT',
+            message: 'Cannot disable or shrink table while active confirmed parties depend on it.',
+          });
+        }
+      }
+
+      const res = await client.query(
+        `UPDATE bookkaro.restaurant_tables
+         SET label = COALESCE($4, label),
+             seating_capacity = COALESCE($5, seating_capacity),
+             seating_zone = COALESCE($6, seating_zone),
+             status = COALESCE($7, status),
+             version = version + 1,
+             updated_at = now()
+         WHERE id = $1 AND provider_id = $2 AND branch_id = $3
+         RETURNING id, provider_id, branch_id, table_code, label, seating_capacity, seating_zone, status, version`,
+        [
+          tableId,
+          providerId,
+          branchId,
+          body.label?.trim() || null,
+          body.seatingCapacity ?? null,
+          body.seatingZone?.trim() || null,
+          body.status ?? null,
+        ],
+      );
+
+      await this.audit.record(
+        {
+          actorId: principal.userId,
+          actorRole: matchedRole,
+          providerId,
+          action: 'RESTAURANT_TABLE_UPDATED',
+          targetType: 'restaurant_tables',
+          targetId: tableId,
+          correlationId: req.correlationId ?? 'unknown',
+          redactedBefore: {
+            seatingCapacity: existing.seating_capacity,
+            status: existing.status,
+          },
+          redactedAfter: body,
+        },
+        client,
+      );
+
+      return res.rows[0];
+    });
+
+    return { table: updated };
+  }
+
   @Post('providers/:providerId/branches/:branchId/restaurant/sessions')
   async createRestaurantSession(
     @Req() req: RequestWithPrincipal,

@@ -17,8 +17,18 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: '*',
-        allow: ['/', '/hotels', '/restaurants', '/salon-spa', '/branches/'],
-        disallow: ['/provider', '/admin', '/login', '/bookings', '/notifications'],
+        allow: ['/', '/hotels', '/restaurants', '/salon-spa', '/branches/', '/about', '/contact', '/privacy', '/terms'],
+        disallow: [
+          '/provider',
+          '/admin',
+          '/login',
+          '/portal-login',
+          '/activate',
+          '/bookings',
+          '/notifications',
+          '/profile',
+          '/api',
+        ],
       },
     ],
   };

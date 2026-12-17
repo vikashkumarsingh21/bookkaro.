@@ -142,22 +142,22 @@ export function SiteHeader({
             })}
             <li>
               <Link
-                href="/login"
-                className="bk-btn bk-btn--secondary"
-                aria-current={activePath === '/login' ? 'page' : undefined}
-                style={{ padding: '8px 14px' }}
+                href="/partner/apply"
+                className="bk-btn bk-btn--ghost"
+                aria-current={activePath === '/partner/apply' ? 'page' : undefined}
+                style={{ padding: '8px 12px', color: 'var(--bk-text-secondary)' }}
               >
-                Sign in
+                List Your Business
               </Link>
             </li>
             <li>
               <Link
-                href="/provider"
+                href="/login"
                 className="bk-btn bk-btn--primary"
-                aria-current={activePath === '/provider' ? 'page' : undefined}
+                aria-current={activePath === '/login' ? 'page' : undefined}
                 style={{ padding: '8px 14px' }}
               >
-                Provider portal
+                Sign in
               </Link>
             </li>
           </ul>
@@ -221,17 +221,17 @@ export function SiteHeader({
             <li style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px' }}>
               <Link
                 href="/login"
-                className="bk-btn bk-btn--secondary"
+                className="bk-btn bk-btn--primary"
                 onClick={() => setMobileMenuOpen(false)}
               >
                 Sign in
               </Link>
               <Link
-                href="/provider"
-                className="bk-btn bk-btn--primary"
+                href="/partner/apply"
+                className="bk-btn bk-btn--secondary"
                 onClick={() => setMobileMenuOpen(false)}
               >
-                Provider portal
+                List Your Business
               </Link>
             </li>
           </ul>

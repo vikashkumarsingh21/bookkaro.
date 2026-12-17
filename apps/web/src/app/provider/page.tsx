@@ -8,6 +8,6 @@ export default async function Page({
 }: {
   searchParams: Promise<{ scope?: string }>;
 }) {
-  if (loadWebPublicConfig().enableDemoFixtures) return <Preview />;
+  if (loadWebPublicConfig().enableDemoPreview) return <Preview />;
   return <LiveWorkspace kind="provider" scope={(await searchParams).scope} />;
 }

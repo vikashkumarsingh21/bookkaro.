@@ -3,9 +3,28 @@ import { createServerClient } from '@supabase/ssr';
 import { loadWebPublicConfig } from './lib/env';
 
 export async function proxy(request: NextRequest) {
+  const { pathname, search } = request.nextUrl;
   const config = loadWebPublicConfig();
+
+  const isPreviewAllowed =
+    config.enableDemoPreview &&
+    (pathname.startsWith('/provider') || pathname.startsWith('/admin'));
+  if (isPreviewAllowed) {
+    return NextResponse.next({ request });
+  }
+
+  if (request.cookies.get('bk_portal_token')?.value) {
+    return NextResponse.next({ request });
+  }
+
+  const loginUrl = new URL('/login', request.url);
+  loginUrl.searchParams.set('next', pathname + search);
+
+  if (!config.supabaseUrl || !config.supabaseAnonKey) {
+    return NextResponse.redirect(loginUrl);
+  }
+
   let response = NextResponse.next({ request });
-  if (!config.supabaseUrl || !config.supabaseAnonKey) return response;
   const client = createServerClient(config.supabaseUrl, config.supabaseAnonKey, {
     cookies: {
       getAll: () => request.cookies.getAll(),
@@ -17,9 +36,21 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  await client.auth.getClaims();
+
+  const { data } = await client.auth.getUser();
+  if (!data?.user) {
+    return NextResponse.redirect(loginUrl);
+  }
+
   return response;
 }
+
 export const config = {
-  matcher: ['/admin/:path*', '/provider/:path*', '/bookings/:path*', '/notifications/:path*'],
+  matcher: [
+    '/admin/:path*',
+    '/provider/:path*',
+    '/bookings/:path*',
+    '/notifications/:path*',
+    '/profile/:path*',
+  ],
 };

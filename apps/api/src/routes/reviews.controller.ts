@@ -10,6 +10,7 @@ import {
   Param,
   Post,
   Req,
+  UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
 import type {
@@ -80,7 +81,7 @@ export class ReviewsController {
       });
     }
     if (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5) {
-      throw new BadRequestException({
+      throw new UnprocessableEntityException({
         code: 'VALIDATION_FAILED',
         message: 'rating must be an integer between 1 and 5.',
       });
@@ -302,9 +303,10 @@ export class ReviewsController {
       id: string;
       customer_id: string;
       provider_id: string;
+      branch_id: string;
       moderation_state: string;
       version: number;
-    }>(`SELECT id, customer_id, provider_id, moderation_state, version FROM bookkaro.reviews WHERE id = $1`, [
+    }>(`SELECT id, customer_id, provider_id, branch_id, moderation_state, version FROM bookkaro.reviews WHERE id = $1`, [
       reviewId,
     ]);
     if (cur.rows.length === 0) {
@@ -312,7 +314,10 @@ export class ReviewsController {
     }
     const row = cur.rows[0]!;
     if (row.customer_id !== principal.userId) {
-      authorizeOrThrow(principal, 'BOOKING_READ', { providerId: row.provider_id });
+      authorizeOrThrow(principal, 'BOOKING_READ', {
+        providerId: row.provider_id,
+        branchId: row.branch_id,
+      });
     }
 
     await this.db.query(

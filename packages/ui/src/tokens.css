@@ -1,28 +1,28 @@
 :root {
-  /* Core palette (Editorial warm ivory + forest green + category accents) */
-  --bk-canvas: #F8F4EC;
-  --bk-surface: #FFFFFF;
+  /* Core palette (SRS v1.1 §12.4: Warm matte neutrals + forest green) */
+  --bk-canvas: #F5F3EC;
+  --bk-surface: #FFFEFA;
   --bk-surface-muted: #EFECE2;
   --bk-sage: #E4E8DE;
-  --bk-primary: #174D3B;
-  --bk-primary-hover: #103B2D;
+  --bk-primary: #28523D;
+  --bk-primary-hover: #1C3D2D;
   --bk-primary-contrast: #FFFFFF;
-  --bk-gold: #C98B43;
+  --bk-gold: #94632C;
   --bk-terracotta: #A44E38;
   --bk-burgundy: #713B46;
-  --bk-text: #252722;
-  --bk-text-secondary: #53594E;
-  --bk-accent: #C98B43;
-  --bk-divider: #DED8CC;
-  --bk-input-border: #6F776B;
+  --bk-text: #232923;
+  --bk-text-secondary: #5F685E;
+  --bk-accent: #94632C;
+  --bk-divider: #DCDDD3;
+  --bk-input-border: #7B8778;
 
   /* Category identity tokens */
-  --bk-cat-hotel-accent: #C98B43;
+  --bk-cat-hotel-accent: #94632C;
   --bk-cat-hotel-tint: #FBF5EC;
   --bk-cat-restaurant-accent: #A44E38;
   --bk-cat-restaurant-deep: #713B46;
   --bk-cat-restaurant-tint: #FAF1EE;
-  --bk-cat-salon-accent: #174D3B;
+  --bk-cat-salon-accent: #28523D;
   --bk-cat-salon-tint: #E4E8DE;
 
   /* Semantic status colours (always paired with written text labels) */
@@ -407,8 +407,109 @@ body {
 .bk-live article, .bk-live-form { background: var(--bk-surface); border: 1px solid var(--bk-divider); border-radius: var(--bk-radius-md); padding: 1.25rem; margin: 1rem 0; }
 .bk-live-form { display: grid; gap: .85rem; }
 .bk-live-form label { display: block; font-weight: 600; }
-.bk-live-form input:not([type=checkbox]), .bk-live-form select { display: block; margin-top: .3rem; width: 100%; padding: .65rem; color: inherit; background: var(--bk-surface); font: inherit; border: 1px solid #7B8778; border-radius: .35rem; }
+.bk-live-form input:not([type=checkbox]), .bk-live-form select, .bk-live-form textarea { display: block; margin-top: .3rem; width: 100%; min-height: 44px; padding: .65rem; color: inherit; background: var(--bk-surface); font: inherit; border: 1px solid var(--bk-input-border); border-radius: .35rem; }
 .bk-live-form p { margin: 0; }
 
 .bk-login-panel { display:grid; gap:1rem; padding:clamp(1.25rem,4vw,2rem); background:var(--bk-surface); border:1px solid var(--bk-divider); border-radius:var(--bk-radius-md); }
 .bk-login-panel h1 { margin:0; }
+
+/* Live Admin Console Matte Shell (SRS v1.1 §12.4) */
+.bk-admin-shell {
+  display: grid;
+  grid-template-columns: 15.5rem 1fr;
+  min-height: calc(100vh - 68px);
+  background: var(--bk-canvas);
+}
+.bk-admin-sidebar {
+  background: var(--bk-surface);
+  border-right: 1px solid var(--bk-divider);
+  padding: 1rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.bk-admin-sidebar.is-collapsed {
+  width: 4.5rem;
+}
+.bk-admin-shell.is-collapsed {
+  grid-template-columns: 4.5rem 1fr;
+}
+.bk-admin-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  width: 100%;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bk-text);
+  font: inherit;
+  font-size: 0.925rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.bk-admin-nav-btn:hover {
+  background: var(--bk-surface-muted);
+}
+.bk-admin-nav-btn[aria-current="page"] {
+  background: var(--bk-sage);
+  border-color: var(--bk-primary);
+  color: var(--bk-primary);
+}
+.bk-admin-workspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.bk-admin-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1.25rem;
+  background: var(--bk-surface);
+  border-bottom: 1px solid var(--bk-divider);
+}
+.bk-admin-content {
+  padding: 1.25rem;
+  display: grid;
+  gap: 1rem;
+  max-width: 78rem;
+  width: 100%;
+}
+.bk-admin-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+}
+.bk-admin-card {
+  background: var(--bk-surface);
+  border: 1px solid var(--bk-divider);
+  border-radius: var(--bk-radius-md);
+  padding: 1rem 1.15rem;
+}
+.bk-admin-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+@media (max-width: 900px) {
+  .bk-admin-shell,
+  .bk-admin-shell.is-collapsed {
+    grid-template-columns: 1fr;
+  }
+  .bk-admin-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--bk-divider);
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .bk-admin-nav-btn {
+    width: auto;
+  }
+}

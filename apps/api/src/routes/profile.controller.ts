@@ -6,6 +6,7 @@ import {
   Patch,
   Post,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import type { UpdateProfileDto } from '@bookkaro/contracts';
@@ -15,6 +16,7 @@ import {
   SupabaseAuthGuard,
   type RequestWithPrincipal,
 } from '../auth/auth.guard.js';
+import { RateLimitGuard } from '../auth/rate-limit.guard.js';
 import { DatabaseService } from '../db/database.service.js';
 
 @Controller()
@@ -117,7 +119,11 @@ export class ProfileController {
   }
 
   @Post('auth/logout')
-  async logout(@Req() req: RequestWithPrincipal) {
+  @UseGuards(RateLimitGuard)
+  async logout(
+    @Req() req: RequestWithPrincipal,
+    @Res({ passthrough: true }) res: { setHeader(name: string, value: string): void },
+  ) {
     const principal = req.principal!;
     await this.db.withTransaction(async (client) => {
       await client.query(
@@ -136,6 +142,7 @@ export class ProfileController {
         client,
       );
     });
+    res.setHeader('Set-Cookie', 'bk_portal_token=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0');
 
     return { ok: true, message: 'Server-side session revocation recorded.' };
   }

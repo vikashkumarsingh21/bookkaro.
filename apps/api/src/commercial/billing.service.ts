@@ -49,10 +49,13 @@ export class BillingService {
         subscription_minor: string | null;
         rules_snapshot: Record<string, unknown>;
       }>(
-        `SELECT pa.id, pa.provider_id, pa.plan_version_id, pa.subscription_minor, pa.rules_snapshot
+        `SELECT pa.id, pa.provider_id, pa.plan_version_id,
+                COALESCE(pa.monthly_fee_minor, pa.subscription_minor) AS subscription_minor,
+                pa.rules_snapshot
          FROM bookkaro.provider_agreements pa
+         JOIN bookkaro.commercial_plan_versions cpv ON cpv.id = pa.plan_version_id
          WHERE pa.status = 'ACTIVE'
-           AND (pa.rules_snapshot->>'mode') = 'SUBSCRIPTION'
+           AND COALESCE(pa.model_type, cpv.mode, pa.rules_snapshot->>'mode') = 'SUBSCRIPTION'
            AND ($1::uuid IS NULL OR pa.provider_id = $1::uuid)
            AND pa.effective_range && tstzrange($2::timestamptz, $3::timestamptz, '[)')
          ORDER BY pa.provider_id ASC
@@ -142,6 +145,32 @@ export class BillingService {
         );
 
         await client.query(
+          `UPDATE bookkaro.financial_line_entries
+           SET assigned_invoice_id = $1,
+               period_key = COALESCE(period_key, $2)
+           WHERE provider_id = $3
+             AND line_type = 'ONBOARDING_FEE'
+             AND assigned_invoice_id IS NULL`,
+          [invoiceId, dto.periodKey, ag.provider_id],
+        );
+
+        const sumRes = await client.query<{ total: string }>(
+          `SELECT COALESCE(SUM(amount_minor), 0)::text AS total
+           FROM bookkaro.financial_line_entries
+           WHERE assigned_invoice_id = $1`,
+          [invoiceId],
+        );
+        const totalSubMinor = Number(assertSafeMinorAmount(BigInt(sumRes.rows[0]!.total), false));
+        if (totalSubMinor !== subMinor) {
+          await client.query(
+            `UPDATE bookkaro.provider_invoices
+             SET subtotal_minor = $2, total_minor = $2
+             WHERE id = $1`,
+            [invoiceId, totalSubMinor],
+          );
+        }
+
+        await client.query(
           `INSERT INTO bookkaro.billing_period_obligations (
              provider_id, agreement_id, plan_version_id, period_key,
              billing_timezone, period_start, period_end, kind, invoice_id
@@ -163,6 +192,206 @@ export class BillingService {
       }
 
       return { periodKey: dto.periodKey, obligations: created };
+    });
+  }
+
+  async runCommissionBilling(principal: AuthenticatedPrincipal, dto: RunSubscriptionBillingDto) {
+    authorizeOrThrow(principal, 'FINANCE_BILLING_RUN');
+
+    if (!dto.periodKey?.trim() || !dto.periodStartIso || !dto.periodEndIso) {
+      throw new BadRequestException({
+        code: 'VALIDATION_FAILED',
+        message: 'periodKey, periodStartIso, and periodEndIso are required.',
+      });
+    }
+
+    return this.db.withTransaction(async (client) => {
+      const agreements = await client.query<{
+        id: string;
+        provider_id: string;
+        plan_version_id: string;
+        rules_snapshot: Record<string, unknown>;
+      }>(
+        `SELECT pa.id, pa.provider_id, pa.plan_version_id, pa.rules_snapshot
+         FROM bookkaro.provider_agreements pa
+         JOIN bookkaro.commercial_plan_versions cpv ON cpv.id = pa.plan_version_id
+         WHERE pa.status = 'ACTIVE'
+           AND COALESCE(pa.model_type, cpv.mode, pa.rules_snapshot->>'mode') = 'COMMISSION'
+           AND ($1::uuid IS NULL OR pa.provider_id = $1::uuid)
+           AND pa.effective_range && tstzrange($2::timestamptz, $3::timestamptz, '[)')
+         ORDER BY pa.provider_id ASC
+         FOR UPDATE OF pa`,
+        [dto.providerId ?? null, dto.periodStartIso, dto.periodEndIso],
+      );
+
+      const created: Array<{ providerId: string; invoiceId: string; reused: boolean }> = [];
+      for (const ag of agreements.rows) {
+        const periodRules = (ag.rules_snapshot.billingPeriodRules as Record<string, unknown>) ?? {};
+        const billingTimezone =
+          typeof periodRules.billingTimezone === 'string'
+            ? periodRules.billingTimezone
+            : 'Asia/Kolkata';
+
+        const existingOb = await client.query<{ invoice_id: string }>(
+          `SELECT invoice_id FROM bookkaro.billing_period_obligations
+           WHERE provider_id = $1 AND agreement_id = $2 AND plan_version_id = $3
+             AND period_key = $4 AND kind = 'COMMISSION'`,
+          [ag.provider_id, ag.id, ag.plan_version_id, dto.periodKey],
+        );
+
+        if (existingOb.rows.length > 0 && existingOb.rows[0]!.invoice_id) {
+          created.push({
+            providerId: ag.provider_id,
+            invoiceId: existingOb.rows[0]!.invoice_id,
+            reused: true,
+          });
+          continue;
+        }
+
+        const unbilledRes = await client.query<{ id: string; amount_minor: string }>(
+          `SELECT id, amount_minor
+           FROM bookkaro.financial_line_entries
+           WHERE provider_id = $1
+             AND assigned_invoice_id IS NULL
+             AND line_type IN ('COMMISSION_ACCRUAL', 'ONBOARDING_FEE')
+             AND created_at < $2::timestamptz
+           FOR UPDATE`,
+          [ag.provider_id, dto.periodEndIso],
+        );
+
+        let subtotalMinor = 0;
+        for (const row of unbilledRes.rows) {
+          subtotalMinor += Number(assertSafeMinorAmount(BigInt(row.amount_minor), false));
+        }
+
+        const invoiceRef = `INV-COM-${randomBytes(4).toString('hex').toUpperCase()}`;
+        const invRes = await client.query<{ id: string }>(
+          `INSERT INTO bookkaro.provider_invoices (
+             invoice_ref, provider_id, agreement_id, plan_version_id, kind, currency,
+             billing_timezone, period_start, period_end, cutoff_at, status,
+             subtotal_minor, tax_minor, total_minor
+           ) VALUES ($1, $2, $3, $4, 'COMMISSION', 'INR', $5, $6::timestamptz, $7::timestamptz, now(), 'DRAFT', $8, 0, $8)
+           RETURNING id`,
+          [
+            invoiceRef,
+            ag.provider_id,
+            ag.id,
+            ag.plan_version_id,
+            billingTimezone,
+            dto.periodStartIso,
+            dto.periodEndIso,
+            subtotalMinor,
+          ],
+        );
+        const invoiceId = invRes.rows[0]!.id;
+
+        if (unbilledRes.rows.length > 0) {
+          await client.query(
+            `UPDATE bookkaro.financial_line_entries
+             SET assigned_invoice_id = $1,
+                 period_key = COALESCE(period_key, $2)
+             WHERE id = ANY($3::uuid[])`,
+            [invoiceId, dto.periodKey, unbilledRes.rows.map((r) => r.id)],
+          );
+        }
+
+        await client.query(
+          `INSERT INTO bookkaro.billing_period_obligations (
+             provider_id, agreement_id, plan_version_id, period_key,
+             billing_timezone, period_start, period_end, kind, invoice_id
+           ) VALUES ($1, $2, $3, $4, $5, $6::timestamptz, $7::timestamptz, 'COMMISSION', $8)
+           ON CONFLICT DO NOTHING`,
+          [
+            ag.provider_id,
+            ag.id,
+            ag.plan_version_id,
+            dto.periodKey,
+            billingTimezone,
+            dto.periodStartIso,
+            dto.periodEndIso,
+            invoiceId,
+          ],
+        );
+
+        created.push({ providerId: ag.provider_id, invoiceId, reused: false });
+      }
+
+      return { periodKey: dto.periodKey, obligations: created };
+    });
+  }
+
+  async markInvoicePaid(
+    principal: AuthenticatedPrincipal,
+    invoiceId: string,
+    correlationId = 'unknown',
+  ) {
+    const matchedRole = authorizeOrThrow(principal, 'RECEIPT_RECONCILE');
+
+    return this.db.withTransaction(async (client) => {
+      const invRes = await client.query<{
+        id: string;
+        provider_id: string;
+        status: string;
+        total_minor: string;
+      }>(
+        `SELECT id, provider_id, status, total_minor
+         FROM bookkaro.provider_invoices
+         WHERE id = $1
+         FOR UPDATE`,
+        [invoiceId],
+      );
+      if (invRes.rows.length === 0) {
+        throw new NotFoundException({ code: 'NOT_FOUND', message: 'Invoice not found.' });
+      }
+      const inv = invRes.rows[0]!;
+      if (inv.status === 'PAID') {
+        return { invoiceId: inv.id, providerId: inv.provider_id, status: 'PAID', alreadyPaid: true };
+      }
+      if (inv.status !== 'ISSUED' && inv.status !== 'OVERDUE') {
+        throw new ConflictException({
+          code: 'INVALID_INVOICE_STATE',
+          message: `Cannot mark invoice in ${inv.status} status as PAID.`,
+        });
+      }
+
+      await client.query(
+        `UPDATE bookkaro.provider_invoices
+         SET status = 'PAID',
+             paid_at = now(),
+             paid_by = $2,
+             version = version + 1,
+             updated_at = now()
+         WHERE id = $1`,
+        [inv.id, principal.userId],
+      );
+
+      await client.query(
+        `UPDATE bookkaro.provider_agreements
+         SET billing_status = 'ACTIVE',
+             updated_at = now()
+         WHERE provider_id = $1
+           AND status = 'ACTIVE'
+           AND billing_status IN ('GRACE_PERIOD', 'PAUSED_OVERDUE')`,
+        [inv.provider_id],
+      );
+
+      await client.query(
+        `INSERT INTO bookkaro.audit_events (
+           actor_id, actor_role, provider_id, action, target_type, target_id,
+           correlation_id, redacted_before, redacted_after
+         ) VALUES ($1, $2, $3, 'INVOICE_MARKED_PAID', 'provider_invoices', $4, $5, $6::jsonb, $7::jsonb)`,
+        [
+          principal.userId,
+          matchedRole,
+          inv.provider_id,
+          inv.id,
+          correlationId,
+          JSON.stringify({ status: inv.status }),
+          JSON.stringify({ status: 'PAID', billingStatus: 'ACTIVE' }),
+        ],
+      );
+
+      return { invoiceId: inv.id, providerId: inv.provider_id, status: 'PAID', billingStatus: 'ACTIVE' };
     });
   }
 

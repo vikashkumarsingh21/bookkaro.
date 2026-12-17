@@ -40,9 +40,16 @@ export default async function BusinessDetailPage({
     notFound();
   }
 
+  const schemaType =
+    business.category === 'HOTEL_STAY'
+      ? 'Hotel'
+      : business.category === 'RESTAURANT_TABLE'
+        ? 'Restaurant'
+        : 'BeautySalon';
+
   const jsonLd = {
     '@context': 'https://schema.org',
-    '@type': 'LocalBusiness',
+    '@type': schemaType,
     name: business.name,
     address: {
       '@type': 'PostalAddress',

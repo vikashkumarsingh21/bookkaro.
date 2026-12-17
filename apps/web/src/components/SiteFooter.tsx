@@ -88,6 +88,11 @@ export function SiteFooter() {
                 Notification inbox
               </Link>
             </li>
+            <li>
+              <Link href="/profile" style={{ color: 'var(--bk-primary)', textDecoration: 'none' }}>
+                Profile &amp; privacy
+              </Link>
+            </li>
           </ul>
         </div>
 
@@ -97,18 +102,33 @@ export function SiteFooter() {
           </strong>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '8px' }}>
             <li>
-              <Link href="/provider" style={{ color: 'var(--bk-primary)', textDecoration: 'none' }}>
-                Provider workspace
+              <Link href="/portal-login" style={{ color: 'var(--bk-primary)', textDecoration: 'none', fontWeight: 600 }}>
+                Partner &amp; Admin Portal
               </Link>
             </li>
             <li>
-              <Link href="/admin" style={{ color: 'var(--bk-primary)', textDecoration: 'none' }}>
-                Operations console
+              <Link href="/partner/apply" style={{ color: 'var(--bk-primary)', textDecoration: 'none' }}>
+                List Your Business
               </Link>
             </li>
             <li>
-              <Link href="/#how-it-works" style={{ color: 'var(--bk-text-secondary)', textDecoration: 'none' }}>
-                How booking confirmation works
+              <Link href="/about" style={{ color: 'var(--bk-text-secondary)', textDecoration: 'none' }}>
+                About BOOKKARO
+              </Link>
+            </li>
+            <li>
+              <Link href="/contact" style={{ color: 'var(--bk-text-secondary)', textDecoration: 'none' }}>
+                Contact &amp; support
+              </Link>
+            </li>
+            <li>
+              <Link href="/privacy" style={{ color: 'var(--bk-text-secondary)', textDecoration: 'none' }}>
+                Privacy notice
+              </Link>
+            </li>
+            <li>
+              <Link href="/terms" style={{ color: 'var(--bk-text-secondary)', textDecoration: 'none' }}>
+                Terms of service
               </Link>
             </li>
           </ul>

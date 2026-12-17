@@ -914,6 +914,49 @@ export class LifecycleService {
         ],
       );
 
+      if (booking.category_code === 'HOTEL_STAY') {
+        const nextSel = am.proposed_selection_json as {
+          roomTypeId: string;
+          roomCount: number;
+          adults: number;
+          children?: number;
+          checkInDate: string;
+          checkOutDate: string;
+        };
+        await client.query(
+          `UPDATE bookkaro.hotel_stay_details
+           SET room_type_id = $2, room_count = $3, adults = $4, children = $5,
+               check_in_date = $6::date, check_out_date = $7::date, updated_at = now()
+           WHERE booking_id = $1`,
+          [
+            booking.id,
+            nextSel.roomTypeId,
+            nextSel.roomCount,
+            nextSel.adults,
+            nextSel.children ?? 0,
+            nextSel.checkInDate,
+            nextSel.checkOutDate,
+          ],
+        );
+      } else if (booking.category_code === 'RESTAURANT_TABLE') {
+        const nextSel = am.proposed_selection_json as {
+          sessionRuleId: string;
+          partySize: number;
+          seatingPreference?: string;
+        };
+        await client.query(
+          `UPDATE bookkaro.restaurant_booking_details
+           SET session_rule_id = $2, party_size = $3, seating_preference = $4, updated_at = now()
+           WHERE booking_id = $1`,
+          [
+            booking.id,
+            nextSel.sessionRuleId,
+            nextSel.partySize,
+            nextSel.seatingPreference ?? null,
+          ],
+        );
+      }
+
       await client.query(
         `UPDATE bookkaro.booking_amendments
          SET status = 'APPLIED', applied_booking_version = $2, updated_at = now()
@@ -1060,6 +1103,21 @@ export class LifecycleService {
         ],
       );
 
+      await client.query(
+        `INSERT INTO bookkaro.outbox_events (
+           aggregate_id, aggregate_type, aggregate_version, event_type, payload
+         ) VALUES ($1, 'BOOKING', $2, 'BookingFulfilmentRecorded', $3::jsonb)`,
+        [
+          booking.id,
+          booking.version,
+          JSON.stringify({
+            bookingId: booking.id,
+            fulfilmentEventId: ins.rows[0]!.id,
+            eventKind: dto.eventKind,
+          }),
+        ],
+      );
+
       const res = { fulfilmentEventId: ins.rows[0]!.id, eventKind: dto.eventKind };
       await this.finishIdempotency(
         client,
@@ -1152,6 +1210,21 @@ export class LifecycleService {
         'UPDATE bookkaro.bookings SET version=version+1,updated_at=now() WHERE id=$1',
         [booking.id],
       );
+      await client.query(
+        `INSERT INTO bookkaro.outbox_events (
+           aggregate_id, aggregate_type, aggregate_version, event_type, payload
+         ) VALUES ($1, 'BOOKING', $2, 'BookingFinalBillSubmitted', $3::jsonb)`,
+        [
+          booking.id,
+          booking.version + 1,
+          JSON.stringify({
+            bookingId: booking.id,
+            billId: ins.rows[0]!.id,
+            finalAmountMinor: dto.finalAmountMinor,
+          }),
+        ],
+      );
+
       const res = {
         bookingVersion: booking.version + 1,
         billId: ins.rows[0]!.id,
@@ -1189,8 +1262,8 @@ export class LifecycleService {
         payloadHash,
       );
 
-      const bRes = await client.query<{ customer_id: string }>(
-        `SELECT customer_id FROM bookkaro.bookings WHERE id = $1`,
+      const bRes = await client.query<{ customer_id: string; version: number }>(
+        `SELECT customer_id, version FROM bookkaro.bookings WHERE id = $1`,
         [bookingId],
       );
       if (bRes.rows.length === 0) {
@@ -1221,6 +1294,22 @@ export class LifecycleService {
           message: 'Final bill not found or version mismatch.',
         });
       }
+
+      await client.query(
+        `INSERT INTO bookkaro.outbox_events (
+           aggregate_id, aggregate_type, aggregate_version, event_type, payload
+         ) VALUES ($1, 'BOOKING', $2, 'BookingFinalBillDecided', $3::jsonb)`,
+        [
+          bookingId,
+          bRes.rows[0]!.version,
+          JSON.stringify({
+            bookingId,
+            billId: upd.rows[0]!.id,
+            acknowledgeService: dto.acknowledgeService,
+            approveChangedAmount: dto.approveChangedAmount,
+          }),
+        ],
+      );
 
       await this.finishIdempotency(
         client,

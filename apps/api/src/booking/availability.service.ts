@@ -101,25 +101,52 @@ export class AvailabilityService {
       const partySize = params.partySize ?? 2;
       if (!Number.isSafeInteger(partySize) || partySize < 1)
         throw new BadRequestException('Invalid party size.');
+      const targetDate = params.date ?? new Date().toISOString().slice(0, 10);
       const sessionsRes = await this.db.query<{
         id: string;
         label: string;
+        window_start: string;
+        duration_minutes: number;
+        turnover_minutes: number;
         fitting_tables: string;
       }>(
         `SELECT
            s.id,
            s.label,
-           COUNT(t.id)::text AS fitting_tables
+           s.window_start::text AS window_start,
+           s.duration_minutes,
+           s.turnover_minutes,
+           COUNT(t.id) FILTER (
+             WHERE NOT EXISTS (
+               SELECT 1 FROM bookkaro.resource_reservations rr
+               WHERE rr.capacity_unit_id = cu.id
+                 AND rr.released_at IS NULL
+                 AND rr.occupied_range && tstzrange(
+                   (($3::date + s.window_start) AT TIME ZONE $4),
+                   (($3::date + s.window_start) AT TIME ZONE $4) + make_interval(mins => s.duration_minutes + s.turnover_minutes),
+                   '[)'
+                 )
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM bookkaro.calendar_rules cr
+               WHERE cr.branch_id = $1
+                 AND cr.rule_kind = 'CLOSURE'
+                 AND cr.exception_date = $3::date
+                 AND (cr.capacity_unit_id IS NULL OR cr.capacity_unit_id = cu.id)
+             )
+           )::text AS fitting_tables
          FROM bookkaro.restaurant_session_rules s
          JOIN bookkaro.restaurant_session_table_eligibility e
            ON e.session_rule_id = s.id AND e.enabled = true
          JOIN bookkaro.restaurant_tables t
            ON t.id = e.table_id AND t.status = 'ACTIVE' AND t.seating_capacity >= $2
+         JOIN bookkaro.capacity_units cu
+           ON cu.branch_id = t.branch_id AND cu.kind = 'TABLE' AND cu.label = t.label AND cu.status = 'ACTIVE'
          WHERE s.branch_id = $1
            AND s.status = 'ACTIVE'
            AND $2 BETWEEN s.min_party_size AND s.max_party_size
-         GROUP BY s.id, s.label`,
-        [params.branchId, partySize],
+         GROUP BY s.id, s.label, s.window_start, s.duration_minutes, s.turnover_minutes`,
+        [params.branchId, partySize, targetDate, branch.timezone],
       );
 
       const options = sessionsRes.rows
@@ -142,6 +169,7 @@ export class AvailabilityService {
     }
 
     // SALON_APPOINTMENT
+    const salonDate = params.date ?? new Date().toISOString().slice(0, 10);
     const staffRes = await this.db.query<{ id: string; label: string }>(
       `SELECT cu.id, cu.label
        FROM bookkaro.capacity_units cu
@@ -150,8 +178,25 @@ export class AvailabilityService {
        WHERE cu.branch_id = $1
          AND cu.kind = 'STAFF'
          AND cu.status = 'ACTIVE'
-         AND ($2::uuid IS NULL OR e.service_id = $2)`,
-      [params.branchId, params.serviceId ?? null],
+         AND ($2::uuid IS NULL OR e.service_id = $2)
+         AND NOT EXISTS (
+           SELECT 1 FROM bookkaro.calendar_rules cr
+           WHERE cr.branch_id = $1
+             AND cr.rule_kind IN ('CLOSURE', 'STAFF_LEAVE')
+             AND cr.exception_date = $3::date
+             AND (cr.capacity_unit_id IS NULL OR cr.capacity_unit_id = cu.id)
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM bookkaro.resource_reservations rr
+           WHERE rr.capacity_unit_id = cu.id
+             AND rr.released_at IS NULL
+             AND rr.occupied_range && tstzrange(
+               ($3::date::timestamp AT TIME ZONE $4),
+               (($3::date + 1)::timestamp AT TIME ZONE $4),
+               '[)'
+             )
+         )`,
+      [params.branchId, params.serviceId ?? null, salonDate, branch.timezone],
     );
 
     return {

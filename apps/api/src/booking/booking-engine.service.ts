@@ -6,6 +6,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import type {
   AuthenticatedPrincipal,
@@ -224,11 +225,14 @@ export class BookingEngineService {
           id: string;
           plan_version_id: string;
           mode: string;
+          billing_status: string | null;
           rate_fraction: string | null;
           subscription_minor: string | null;
           rules_snapshot: Record<string, unknown>;
         }>(
-          `SELECT a.id, a.plan_version_id, a.rate_fraction, a.subscription_minor, a.rules_snapshot, plan.mode
+          `SELECT a.id, a.plan_version_id, a.rate_fraction, a.subscription_minor, a.rules_snapshot,
+                  COALESCE(a.model_type, plan.mode) AS mode,
+                  a.billing_status
            FROM bookkaro.provider_agreements a JOIN bookkaro.commercial_plan_versions plan ON plan.id = a.plan_version_id
            WHERE a.provider_id = $1 AND a.status = 'ACTIVE' AND accepted_at IS NOT NULL
              AND effective_range @> now()`,
@@ -241,6 +245,36 @@ export class BookingEngineService {
           });
         }
         const agreement = agrRes.rows[0]!;
+        if (agreement.billing_status === 'PAUSED_OVERDUE') {
+          throw new ConflictException({
+            code: 'PROVIDER_BILLING_PAUSED',
+            message:
+              'New booking requests are paused because this provider has an overdue invoice past the 7-day grace period.',
+          });
+        }
+        const overdueRes = await client.query<{ id: string }>(
+          `SELECT pi.id
+           FROM bookkaro.provider_invoices pi
+           WHERE pi.provider_id = $1
+             AND pi.status IN ('ISSUED', 'OVERDUE')
+             AND COALESCE(pi.due_at, pi.due_date::timestamptz) IS NOT NULL
+             AND COALESCE(pi.due_at, pi.due_date::timestamptz) + interval '7 days' < now()
+             AND pi.total_minor > COALESCE(
+               (SELECT SUM(ra.allocated_minor)
+                FROM bookkaro.receipt_allocations ra
+                WHERE ra.invoice_id = pi.id),
+               0
+             )
+           LIMIT 1`,
+          [dto.providerId],
+        );
+        if (overdueRes.rows.length > 0) {
+          throw new ConflictException({
+            code: 'PROVIDER_BILLING_PAUSED',
+            message:
+              'New booking requests are paused because this provider has an overdue invoice past the 7-day grace period.',
+          });
+        }
         const calculationRules = agreement.rules_snapshot.calculationRules as
           | Record<string, unknown>
           | undefined;
@@ -253,14 +287,14 @@ export class BookingEngineService {
         const dbNow = (await client.query<{ now: Date }>('SELECT clock_timestamp() AS now'))
           .rows[0]!.now;
 
-        if (!pb.response_policy && pb.primary_category !== 'SALON_APPOINTMENT') {
-          throw new ConflictException({
-            code: 'STATE_CONFLICT',
+        if (!pb.response_policy) {
+          throw new UnprocessableEntityException({
+            code: 'POLICY_DISALLOWS',
             message:
               'This branch must configure its response hours and cutoff before accepting requests.',
           });
         }
-        const policy = pb.response_policy ?? DEFAULT_STAFFED_POLICY;
+        const policy = pb.response_policy;
         let responseDeadline: Date;
         try {
           responseDeadline = calculateStaffedResponseDeadline(dbNow, startsAt, {
@@ -327,6 +361,62 @@ export class BookingEngineService {
           ],
         );
         const bookingId = insRes.rows[0]!.id;
+
+        if (pb.primary_category === 'HOTEL_STAY') {
+          const sel = dto.selection as {
+            roomTypeId: string;
+            roomCount: number;
+            adults: number;
+            children?: number;
+            checkInDate: string;
+            checkOutDate: string;
+          };
+          await client.query(
+            `INSERT INTO bookkaro.hotel_stay_details (
+               booking_id, provider_id, branch_id, room_type_id,
+               room_count, adults, children, check_in_date, check_out_date
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9::date)`,
+            [
+              bookingId,
+              dto.providerId,
+              dto.branchId,
+              sel.roomTypeId,
+              sel.roomCount,
+              sel.adults,
+              sel.children ?? 0,
+              sel.checkInDate,
+              sel.checkOutDate,
+            ],
+          );
+        } else if (pb.primary_category === 'RESTAURANT_TABLE' && dto.selection.category === 'RESTAURANT_TABLE') {
+          await client.query(
+            `INSERT INTO bookkaro.restaurant_booking_details (
+               booking_id, provider_id, branch_id, session_rule_id, party_size, seating_preference
+             ) VALUES ($1, $2, $3, $4, $5, $6)`,
+            [
+              bookingId,
+              dto.providerId,
+              dto.branchId,
+              dto.selection.sessionId,
+              dto.selection.partySize,
+              dto.selection.seatingPreference ?? null,
+            ],
+          );
+        }
+
+        await this.audit.record(
+          {
+            actorId: principal.userId,
+            actorRole: 'CUSTOMER',
+            providerId: dto.providerId,
+            action: 'BOOKING_REQUESTED',
+            targetType: 'bookings',
+            targetId: bookingId,
+            correlationId: idempotencyKey,
+            redactedAfter: { bookingRef, category: pb.primary_category },
+          },
+          client,
+        );
 
         await client.query(
           `INSERT INTO bookkaro.booking_events (
@@ -629,7 +719,21 @@ export class BookingEngineService {
           ],
         );
 
-        const summary: BookingSummaryDto = {
+        await this.audit.record(
+          {
+            actorId: principal.userId,
+            actorRole: matchedRole,
+            providerId: booking.provider_id,
+            action: 'BOOKING_CONFIRMED',
+            targetType: 'bookings',
+            targetId: booking.id,
+            correlationId: idempotencyKey,
+            redactedAfter: { state: 'CONFIRMED', version: nextVersion },
+          },
+          client,
+        );
+
+      const summary: BookingSummaryDto = {
           id: booking.id,
           bookingRef: booking.booking_ref,
           providerId: booking.provider_id,
@@ -775,6 +879,21 @@ export class BookingEngineService {
         ],
       );
 
+      await this.audit.record(
+        {
+          actorId: principal.userId,
+          actorRole: matchedRole,
+          providerId: booking.provider_id,
+          action: 'BOOKING_DECLINED',
+          targetType: 'bookings',
+          targetId: booking.id,
+          correlationId: idempotencyKey,
+          reason: dto.reason!.trim(),
+          redactedAfter: { state: 'DECLINED', version: nextVersion },
+        },
+        client,
+      );
+
       const summary: BookingSummaryDto = {
         id: booking.id,
         bookingRef: booking.booking_ref,
@@ -816,11 +935,41 @@ export class BookingEngineService {
     providerId: string,
     branchId: string,
     dto: CreateManualBlockDto,
+    idempotencyKey?: string,
   ) {
     const matchedRole = authorizeOrThrow(principal, 'MANUAL_BLOCK_MANAGE', {
       providerId,
       branchId,
     });
+
+    if (idempotencyKey) {
+      const existing = await this.db.query<{
+        payload_hash: string;
+        response_snapshot: unknown;
+      }>(
+        `SELECT payload_hash, response_snapshot
+         FROM bookkaro.idempotency_records
+         WHERE principal_id = $1 AND operation = $2 AND idempotency_key = $3`,
+        [principal.userId, `MANUAL_BLOCK_CREATE:${branchId}`, idempotencyKey],
+      );
+      const reqHash = hashCanonicalPayload(dto);
+      if (existing.rows.length > 0) {
+        if (existing.rows[0]!.payload_hash !== reqHash) {
+          throw new ConflictException({
+            code: 'IDEMPOTENCY_KEY_REUSED',
+            message: 'Idempotency-Key was reused with a different manual block payload.',
+          });
+        }
+        return existing.rows[0]!.response_snapshot;
+      }
+      await this.db.query(
+        `INSERT INTO bookkaro.idempotency_records (
+           principal_id, operation, idempotency_key, payload_hash, status
+         ) VALUES ($1, $2, $3, $4, 'IN_PROGRESS')
+         ON CONFLICT DO NOTHING`,
+        [principal.userId, `MANUAL_BLOCK_CREATE:${branchId}`, idempotencyKey, reqHash],
+      );
+    }
 
     if (!dto.reason?.trim()) {
       throw new BadRequestException({ code: 'VALIDATION_FAILED', message: 'reason is required.' });

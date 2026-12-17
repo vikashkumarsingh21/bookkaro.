@@ -5,6 +5,11 @@ import { deliverBookingInbox } from './inbox.js';
 import { claimAndProcessOutboxBatch } from './outbox-processor.js';
 import { scheduleProviderReminders } from './reminder-job.js';
 import { processBillingCatchUpBatch } from './billing-consumer.js';
+import {
+  enforceOverdueInvoicesAndGracePeriods,
+  purgeExpiredTempUploadsAndRetention,
+  runScheduledMonthlySubscriptionBilling,
+} from './retention-billing-job.js';
 
 export async function runTick(pool: pg.Pool) {
   const lock = await pool.connect();
@@ -24,6 +29,9 @@ export async function runTick(pool: pg.Pool) {
     const expiredAmendments = await expireOverdueAmendments(pool, 50);
     const reminders = await scheduleProviderReminders(pool, 10);
     const billingCatchUp = await processBillingCatchUpBatch(pool, 25);
+    const retention = await purgeExpiredTempUploadsAndRetention(pool);
+    const subscriptionBilling = await runScheduledMonthlySubscriptionBilling(pool);
+    const overdueBilling = await enforceOverdueInvoicesAndGracePeriods(pool);
     const outbox = await claimAndProcessOutboxBatch(
       pool,
       workerId,
@@ -36,6 +44,10 @@ export async function runTick(pool: pg.Pool) {
       expiredAmendments > 0 ||
       reminders.scheduled > 0 ||
       billingCatchUp.scanned > 0 ||
+      retention.purgedTempDocs > 0 ||
+      subscriptionBilling.draftedInvoices > 0 ||
+      overdueBilling.gracePeriodProviders > 0 ||
+      overdueBilling.pausedOverdueProviders > 0 ||
       outbox.claimed > 0
     ) {
       console.log(
@@ -45,12 +57,25 @@ export async function runTick(pool: pg.Pool) {
           expiredAmendments,
           reminders,
           billingCatchUp,
+          retention,
+          subscriptionBilling,
+          overdueBilling,
           outbox,
         }),
       );
     }
 
-    return { skipped: false, expired, expiredAmendments, reminders, billingCatchUp, outbox };
+    return {
+      skipped: false,
+      expired,
+      expiredAmendments,
+      reminders,
+      billingCatchUp,
+      retention,
+      subscriptionBilling,
+      overdueBilling,
+      outbox,
+    };
   } finally {
     try {
       await lock.query('ROLLBACK');

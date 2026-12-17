@@ -10,9 +10,10 @@
     "start": "node dist/main.js"
   },
   "dependencies": {
+    "@bookkaro/api": "*",
     "@bookkaro/contracts": "*",
     "pg": "8.13.1",
-    "@bookkaro/api": "*"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "8.11.10"

@@ -25,6 +25,7 @@ for (const layoutPath of [
   'apps/web/src/app/provider/layout.tsx',
   'apps/web/src/app/notifications/layout.tsx',
   'apps/web/src/app/bookings/layout.tsx',
+  'apps/web/src/app/profile/layout.tsx',
 ]) {
   const layoutSrc = fs.readFileSync(path.join(root, layoutPath), 'utf8');
   assert.ok(
@@ -33,13 +34,13 @@ for (const layoutPath of [
   );
 }
 
-// 3. Verify all 28 ordered SQL migrations exist and use parameterized/safe patterns
+// 3. Verify all 31 ordered SQL migrations exist and use parameterized/safe patterns
 const migDir = path.join(root, 'database/migrations');
 const migs = fs
   .readdirSync(migDir)
   .filter((f) => f.endsWith('.sql'))
   .sort();
-assert.equal(migs.length, 28, `Expected 28 ordered migrations, found ${String(migs.length)}.`);
+assert.equal(migs.length, 31, `Expected 31 ordered migrations, found ${String(migs.length)}.`);
 
 console.log(
   'BOOKKARO Milestone 9 QA audit, controller wiring, noindex, and migration checks passed.',

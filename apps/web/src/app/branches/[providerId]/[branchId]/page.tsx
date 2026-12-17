@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import type { LaunchCategory, PublishedOffer } from '@bookkaro/contracts';
 import { callDomainApi } from '../../../../lib/api-server';
@@ -5,6 +6,26 @@ import { SiteHeader } from '../../../../components/SiteHeader';
 import { SiteFooter } from '../../../../components/SiteFooter';
 import { LiveBookingForm } from '../../../../components/LiveBookingForm';
 import { type SearchValues, single } from '../../../../components/PublishedDiscovery';
+
+function schemaOrgType(category: LaunchCategory): string {
+  if (category === 'HOTEL_STAY') return 'Hotel';
+  if (category === 'RESTAURANT_TABLE') return 'Restaurant';
+  return 'BeautySalon';
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ providerId: string; branchId: string }>;
+}): Promise<Metadata> {
+  const { providerId, branchId } = await params;
+  return {
+    title: 'Branch Booking — BOOKKARO',
+    alternates: {
+      canonical: `/branches/${encodeURIComponent(providerId)}/${encodeURIComponent(branchId)}`,
+    },
+  };
+}
 
 export default async function BranchPage({
   params,
@@ -43,8 +64,25 @@ export default async function BranchPage({
       </>
     );
   const { branch, offers } = result.data;
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': schemaOrgType(branch.primary_category),
+    name: `${branch.business_name} — ${branch.branch_name}`,
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: branch.address?.line1 ?? '',
+      addressLocality: branch.locality,
+      addressRegion: branch.city,
+      postalCode: branch.address?.pinCode ?? '',
+      addressCountry: 'IN',
+    },
+  };
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
       <SiteHeader />
       <main className="bk-live" id="main-content">
         <h1>{branch.business_name}</h1>

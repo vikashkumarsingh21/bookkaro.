@@ -3,12 +3,31 @@ import { dispatchDomain } from '@bookkaro/api/http';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+function readCookie(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name && rest.length > 0) {
+      return decodeURIComponent(rest.join('='));
+    }
+  }
+  return null;
+}
+
 async function domain(request: Request) {
   const { pathname, search } = new URL(request.url);
+  const incomingHeaders = Object.fromEntries(request.headers);
+  if (!incomingHeaders.authorization) {
+    const portalToken = readCookie(incomingHeaders.cookie, 'bk_portal_token');
+    if (portalToken) {
+      incomingHeaders.authorization = `Bearer ${portalToken}`;
+    }
+  }
   const result = await dispatchDomain({
     method: request.method,
     url: pathname + search,
-    headers: Object.fromEntries(request.headers),
+    headers: incomingHeaders,
     payload: request.body
       ? Readable.from(request.body as unknown as AsyncIterable<Uint8Array>)
       : undefined,

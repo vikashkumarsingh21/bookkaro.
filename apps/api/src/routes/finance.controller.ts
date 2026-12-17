@@ -45,6 +45,22 @@ export class FinanceController {
     return this.billing.runSubscriptionBilling(req.principal!, dto);
   }
 
+  @Post('finance/billing-runs/commission')
+  runCommissionBilling(
+    @Req() req: RequestWithPrincipal,
+    @Body() dto: RunSubscriptionBillingDto,
+  ) {
+    return this.billing.runCommissionBilling(req.principal!, dto);
+  }
+
+  @Post('admin/finance/invoices/:invoiceId/mark-paid')
+  markInvoicePaid(
+    @Req() req: RequestWithPrincipal,
+    @Param('invoiceId') invoiceId: string,
+  ) {
+    return this.billing.markInvoicePaid(req.principal!, invoiceId, req.correlationId ?? 'unknown');
+  }
+
   @Post('finance/invoices/:invoiceId/issue')
   issueInvoice(
     @Req() req: RequestWithPrincipal,

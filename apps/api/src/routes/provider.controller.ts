@@ -27,6 +27,7 @@ import {
   type RequestWithPrincipal,
 } from '../auth/auth.guard.js';
 import { DatabaseService } from '../db/database.service.js';
+import { OffboardingPrivacyService } from '../ops/offboarding-privacy.service.js';
 
 const VALID_CATEGORIES = new Set(['HOTEL_STAY', 'RESTAURANT_TABLE', 'SALON_APPOINTMENT']);
 
@@ -36,6 +37,7 @@ export class ProviderController {
   constructor(
     private readonly db: DatabaseService,
     private readonly audit: AuditService,
+    private readonly offboardingPrivacy: OffboardingPrivacyService,
   ) {}
 
   @Post('providers/draft')
@@ -268,6 +270,109 @@ export class ProviderController {
     return { branches: res.rows };
   }
 
+  @Patch('providers/:providerId/branches/:branchId')
+  async updateBranch(
+    @Req() req: RequestWithPrincipal,
+    @Param('providerId') providerId: string,
+    @Param('branchId') branchId: string,
+    @Body()
+    body: Partial<CreateBranchDto> & {
+      expectedVersion?: number;
+    },
+  ) {
+    const principal = req.principal!;
+    const matchedRole = authorizeOrThrow(principal, 'BRANCH_UPDATE', {
+      providerId,
+      branchId,
+    });
+
+    const cur = await this.db.query<{
+      id: string;
+      branch_name: string;
+      city: string;
+      locality: string;
+      address: unknown;
+      timezone: string;
+      public_contact_phone: string | null;
+      status: string;
+      schedule_version: number;
+    }>(
+      `SELECT id, branch_name, city, locality, address, timezone, public_contact_phone, status, schedule_version
+       FROM bookkaro.branches
+       WHERE id = $1 AND provider_id = $2`,
+      [branchId, providerId],
+    );
+
+    if (cur.rows.length === 0) {
+      throw new NotFoundException({ code: 'NOT_FOUND', message: 'Branch not found.' });
+    }
+    const existing = cur.rows[0]!;
+    if (
+      typeof body?.expectedVersion === 'number' &&
+      existing.schedule_version !== body.expectedVersion
+    ) {
+      throw new ConflictException({
+        code: 'VERSION_CONFLICT',
+        message: 'Branch schedule_version has changed. Refresh and retry.',
+        currentVersion: existing.schedule_version,
+      });
+    }
+
+    const hasCoords =
+      typeof body?.latitude === 'number' && typeof body?.longitude === 'number';
+    const nextAddress = body?.address ? JSON.stringify(body.address) : null;
+
+    const updated = await this.db.query(
+      `UPDATE bookkaro.branches
+       SET branch_name = COALESCE($3, branch_name),
+           city = COALESCE($4, city),
+           locality = COALESCE($5, locality),
+           address = COALESCE($6::jsonb, address),
+           location = CASE
+             WHEN $7::double precision IS NOT NULL AND $8::double precision IS NOT NULL
+               THEN ST_SetSRID(ST_MakePoint($8, $7), 4326)::geography
+             ELSE location
+           END,
+           timezone = COALESCE($9, timezone),
+           public_contact_phone = COALESCE($10, public_contact_phone),
+           schedule_version = schedule_version + 1,
+           updated_at = now()
+       WHERE id = $1 AND provider_id = $2
+       RETURNING id, provider_id, branch_name, city, locality, address, timezone, public_contact_phone, status, schedule_version`,
+      [
+        branchId,
+        providerId,
+        body?.branchName?.trim() || null,
+        body?.city?.trim() || null,
+        body?.locality?.trim() || null,
+        nextAddress,
+        hasCoords ? body.latitude : null,
+        hasCoords ? body.longitude : null,
+        body?.timezone?.trim() || null,
+        body?.publicContactPhone?.trim() || null,
+      ],
+    );
+
+    await this.audit.record({
+      actorId: principal.userId,
+      actorRole: matchedRole,
+      providerId,
+      action: 'BRANCH_UPDATED',
+      targetType: 'branches',
+      targetId: branchId,
+      correlationId: req.correlationId ?? 'unknown',
+      redactedBefore: {
+        branchName: existing.branch_name,
+        city: existing.city,
+        locality: existing.locality,
+        timezone: existing.timezone,
+      },
+      redactedAfter: body ?? {},
+    });
+
+    return { branch: updated.rows[0] };
+  }
+
   @Get('providers/:providerId/memberships')
   async listMemberships(
     @Req() req: RequestWithPrincipal,
@@ -351,6 +456,28 @@ export class ProviderController {
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
 
     const invitation = await this.db.withTransaction(async (client) => {
+      const planRes = await client.query<{ max_staff: string | null }>(
+        `SELECT cpv.entitlements->>'maxStaff' AS max_staff
+         FROM bookkaro.provider_agreements pa
+         JOIN bookkaro.commercial_plan_versions cpv ON cpv.id = pa.plan_version_id
+         WHERE pa.provider_id = $1
+           AND pa.status = 'ACTIVE'
+           AND pa.effective_range @> now()
+         ORDER BY pa.created_at DESC
+         LIMIT 1`,
+        [providerId],
+      );
+      const rawMaxStaff = planRes.rows[0]?.max_staff;
+      const maxStaffLimit =
+        rawMaxStaff !== null && rawMaxStaff !== undefined && Number.isFinite(Number(rawMaxStaff))
+          ? Number(rawMaxStaff)
+          : null;
+      await this.offboardingPrivacy.assertStaffEntitlementAvailable(
+        client,
+        providerId,
+        maxStaffLimit,
+      );
+
       const res = await client.query<{ id: string; expires_at: Date }>(
         `INSERT INTO bookkaro.staff_invitations (
            provider_id, branch_id, intended_phone_e164, intended_email, role,

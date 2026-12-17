@@ -3,7 +3,9 @@ import { DEFAULT_PLANNING_CITY } from '@bookkaro/contracts';
 export interface WebPublicConfig {
   appName: string;
   defaultCity: string;
+  apiUrl: string | null;
   enableDemoFixtures: boolean;
+  enableDemoPreview: boolean;
   supabaseUrl: string | null;
   supabaseAnonKey: string | null;
   supabaseConfigured: boolean;
@@ -13,8 +15,15 @@ export function loadWebPublicConfig(): WebPublicConfig {
   const isProd = process.env.NODE_ENV === 'production';
   const explicitDemoFlag = process.env.NEXT_PUBLIC_ENABLE_DEMO_FIXTURES;
 
-  // Production mode must never silently publish demonstration fixtures.
+  // Production mode must never silently publish demonstration fixtures or preview bypasses.
   const enableDemoFixtures = !isProd && explicitDemoFlag !== 'false';
+  const enableDemoPreview = process.env.NEXT_PUBLIC_ENABLE_DEMO_PREVIEW === 'true';
+
+  const rawApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  const apiUrl =
+    rawApiUrl && !(isProd && /localhost|127\.0\.0\.1/.test(rawApiUrl))
+      ? rawApiUrl.replace(/\/+$/, '')
+      : null;
 
   const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const rawAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -24,7 +33,9 @@ export function loadWebPublicConfig(): WebPublicConfig {
   return {
     appName: process.env.NEXT_PUBLIC_APP_NAME ?? 'BOOKKARO',
     defaultCity: process.env.NEXT_PUBLIC_DEFAULT_CITY ?? DEFAULT_PLANNING_CITY,
+    apiUrl,
     enableDemoFixtures,
+    enableDemoPreview,
     supabaseUrl,
     supabaseAnonKey,
     supabaseConfigured: Boolean(supabaseUrl && supabaseAnonKey),

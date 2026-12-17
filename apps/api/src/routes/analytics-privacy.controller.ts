@@ -53,10 +53,15 @@ export class AnalyticsPrivacyController {
     return this.privacy.submitPrivacyRequest(req.principal!, dto);
   }
 
+  @Get('me/saved-providers')
+  listSavedProviders(@Req() req: RequestWithPrincipal) {
+    return this.privacy.listSavedProviders(req.principal!);
+  }
+
   @Put('me/saved-providers/:providerId')
   toggleSavedProvider(
     @Req() req: RequestWithPrincipal,
-    @Param('providerId') providerId: string,
+    @Param('providerId', ParseUUIDPipe) providerId: string,
     @Body() body: { saved: boolean },
   ) {
     return this.privacy.toggleSavedProvider(req.principal!, providerId, Boolean(body.saved));

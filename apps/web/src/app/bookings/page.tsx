@@ -1,4 +1,4 @@
-import { WithdrawRequest } from '../../components/WithdrawRequest';
+import { CustomerBookingActions } from '../../components/CustomerBookingActions';
 import { SignOut } from '../../components/SignOut';
 import { BookingList, type BookingRow } from '../../components/BookingList';
 import { callDomainApi } from '../../lib/api-server';
@@ -75,9 +75,7 @@ export default async function CustomerBookingsPage() {
             {history?.ok ? (
               <BookingList
                 rows={history.data.bookings}
-                actions={(row) =>
-                  row.state === 'REQUESTED' && <WithdrawRequest id={row.id} version={row.version} />
-                }
+                actions={(row) => <CustomerBookingActions row={row} />}
               />
             ) : (
               <p role="alert">Booking history could not be loaded. Please retry.</p>

@@ -16,6 +16,7 @@ import {
   StatusBadge,
 } from '@bookkaro/ui';
 import { listDemoBusinesses } from '../lib/demo-adapter';
+import { loadWebPublicConfig } from '../lib/env';
 import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 
@@ -89,6 +90,7 @@ export function CategoryDiscoveryClient({ category, defaultCity }: CategoryDisco
   const [salonTime, setSalonTime] = useState(searchParams.get('time') ?? '11:00');
 
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
+  const demoEnabled = loadWebPublicConfig().enableDemoFixtures;
 
   const hotelNights = calculateHotelNights(checkIn, checkOut);
   const hotelDateError =
@@ -207,18 +209,23 @@ export function CategoryDiscoveryClient({ category, defaultCity }: CategoryDisco
             </Link>
           </nav>
 
-          <Button
-            variant="ghost"
-            onClick={() => setIsLoadingPreview((v) => !v)}
-            aria-pressed={isLoadingPreview}
-          >
-            {isLoadingPreview ? 'Hide loading skeleton' : 'Preview loading state'}
-          </Button>
+          {demoEnabled ? (
+            <button
+              type="button"
+              className="bk-btn bk-btn--ghost"
+              onClick={() => setIsLoadingPreview((v) => !v)}
+              aria-pressed={isLoadingPreview}
+            >
+              {isLoadingPreview ? 'Hide loading skeleton' : 'Preview loading state'}
+            </button>
+          ) : null}
         </div>
 
-        <div style={{ marginBottom: '16px' }}>
-          <StatusBadge tone="demo" label={`${category} · Demonstration results`} />
-        </div>
+        {demoEnabled ? (
+          <div style={{ marginBottom: '16px' }}>
+            <StatusBadge tone="demo" label={`${category} · Demonstration results`} />
+          </div>
+        ) : null}
 
         {/* Category-specific search & filter bar */}
         <form

@@ -1,16 +1,14 @@
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import type { ExportReportKind, ScopedMembership } from '@bookkaro/contracts';
+import type { ScopedMembership } from '@bookkaro/contracts';
 import { callDomainApi } from '../lib/api-server';
 import { getVerifiedAccessToken } from '../lib/session';
-import { BookingList, type BookingRow } from './BookingList';
-import { BookingDecision } from './BookingDecision';
 import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
 import { ProviderRegistration } from './ProviderRegistration';
-import { ReportDownload } from './ReportDownload';
 import { SignOut } from './SignOut';
 import { AdminMfa } from './AdminMfa';
+import { AdminConsoleShell } from './admin/AdminConsoleShell';
+import { ProviderConsoleShell } from './provider/ProviderConsoleShell';
 
 export async function LiveWorkspace({
   kind,
@@ -33,93 +31,73 @@ export async function LiveWorkspace({
     if (!me.data.platformRoles.length) body = <p>Operations access is required.</p>;
     else if (me.data.aal !== 'aal2') body = <AdminMfa />;
     else {
-      const result = await callDomainApi<{
-        totalRequests: number;
-        acceptedEver: number;
-        completedCount: number;
-        cancelledCount: number;
-        noShowCount: number;
-      }>('/ops/analytics/metrics', auth);
-      const roles = me.data.platformRoles;
-      const kinds: ExportReportKind[] = ['BOOKING_OPERATIONS'];
-      if (roles.some((role) => ['FINANCE_ADMIN', 'SUPER_ADMIN'].includes(role)))
-        kinds.push('FINANCE_SUMMARY');
-      if (roles.some((role) => ['SALES_ONBOARDING', 'SUPER_ADMIN'].includes(role)))
-        kinds.push('CRM_LEADS');
-      if (
-        roles.some((role) =>
-          ['SUPPORT_AGENT', 'VERIFICATION_ADMIN', 'FINANCE_ADMIN', 'SUPER_ADMIN'].includes(role),
-        )
-      )
-        kinds.push('AUDIT_LOG');
-      body = result.ok ? (
+      return (
         <>
-          <dl>
-            {Object.entries({
-              Requests: result.data.totalRequests,
-              Accepted: result.data.acceptedEver,
-              Completed: result.data.completedCount,
-              Cancelled: result.data.cancelledCount,
-              'No shows': result.data.noShowCount,
-            }).map(([name, value]) => (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-          <ReportDownload kinds={kinds} />
+          <SiteHeader activePath="/admin" />
+          <main id="main-content">
+            <AdminConsoleShell platformRoles={me.data.platformRoles} aal={me.data.aal} />
+          </main>
+          <SiteFooter />
         </>
-      ) : (
-        <p role="alert">{result.error.message}</p>
       );
     }
   } else {
     const memberships = me.data.memberships.filter(
-      (m) => m.status === 'ACTIVE' && (m.role === 'PROVIDER_OWNER' || m.role === 'BRANCH_MANAGER'),
+      (m) =>
+        m.status === 'ACTIVE' &&
+        (m.role === 'PROVIDER_OWNER' || m.role === 'BRANCH_MANAGER' || m.role === 'SERVICE_STAFF'),
     );
     const current = memberships.find((m) => m.id === scope) ?? memberships[0];
     if (!current)
       body = me.data.memberships.length ? (
-        <p>An active owner or branch manager membership is required to manage bookings.</p>
+        <p>An active provider membership is required to access the Provider Portal.</p>
       ) : (
         <ProviderRegistration />
       );
     else {
-      const params = new URLSearchParams({ providerId: current.providerId });
-      if (current.branchId) params.set('branchId', current.branchId);
-      const result = await callDomainApi<{ bookings: BookingRow[] }>('/bookings?' + params, auth);
-      body = (
+      const [provRes, brRes] = await Promise.all([
+        callDomainApi<{
+          provider: {
+            primary_category?: string;
+            status?: string;
+            verification_status?: string;
+            rejection_reason?: string | null;
+          };
+        }>(`/providers/${current.providerId}`, auth),
+        current.branchId
+          ? Promise.resolve(null)
+          : callDomainApi<{ branches: Array<{ id: string }> }>(
+              `/providers/${current.providerId}/branches`,
+              auth,
+            ),
+      ]);
+      const rawCat = provRes.ok ? provRes.data.provider.primary_category : undefined;
+      const primaryCategory =
+        rawCat === 'HOTEL_STAY' || rawCat === 'RESTAURANT_TABLE' || rawCat === 'SALON_APPOINTMENT'
+          ? rawCat
+          : 'SALON_APPOINTMENT';
+      const providerStatus = (provRes.ok ? provRes.data.provider.status : undefined) ?? 'DRAFT';
+      const verificationStatus =
+        (provRes.ok ? provRes.data.provider.verification_status : undefined) ?? 'NOT_SUBMITTED';
+      const rejectionReason = provRes.ok ? provRes.data.provider.rejection_reason ?? null : null;
+      const resolvedCurrent =
+        !current.branchId && brRes?.ok && brRes.data.branches[0]
+          ? { ...current, branchId: brRes.data.branches[0].id }
+          : current;
+      return (
         <>
-          <nav aria-label="Provider memberships">
-            {memberships.map((m) => (
-              <p key={m.id}>
-                <Link href={'/provider?scope=' + m.id}>
-                  {m.role.replaceAll('_', ' ')} · {m.branchId ?? m.providerId}
-                </Link>
-              </p>
-            ))}
-          </nav>
-          <ReportDownload
-            key={current.id}
-            providerId={current.providerId}
-            branchId={current.branchId}
-            kinds={
-              current.role === 'PROVIDER_OWNER' && !current.branchId
-                ? ['BOOKING_OPERATIONS', 'FINANCE_SUMMARY']
-                : ['BOOKING_OPERATIONS']
-            }
-          />
-          {result.ok ? (
-            <BookingList
-              rows={result.data.bookings}
-              actions={(row) =>
-                row.state === 'REQUESTED' && <BookingDecision id={row.id} version={row.version} />
-              }
+          <SiteHeader activePath="/provider" />
+          <main id="main-content">
+            <ProviderConsoleShell
+              memberships={memberships}
+              current={resolvedCurrent}
+              primaryCategory={primaryCategory}
+              providerStatus={providerStatus}
+              verificationStatus={verificationStatus}
+              rejectionReason={rejectionReason}
             />
-          ) : (
-            <p role="alert">{result.error.message}</p>
-          )}
+          </main>
+          <SiteFooter />
         </>
       );
     }

@@ -1,12 +1,14 @@
 import {
-  BadRequestException,
   Controller,
   Get,
   NotFoundException,
   Param,
   Query,
+  UnprocessableEntityException,
+  UseGuards,
 } from '@nestjs/common';
 import type { LaunchCategory, PublicSearchResultItem } from '@bookkaro/contracts';
+import { RateLimitGuard } from '../auth/rate-limit.guard.js';
 import { validateRadiusKm } from '../catalogue/catalogue-validators.js';
 import { DatabaseService } from '../db/database.service.js';
 
@@ -15,6 +17,7 @@ export class PublicDiscoveryController {
   constructor(private readonly db: DatabaseService) {}
 
   @Get('search/providers')
+  @UseGuards(RateLimitGuard)
   async searchProviders(
     @Query('category') category?: LaunchCategory,
     @Query('city') city?: string,
@@ -28,7 +31,7 @@ export class PublicDiscoveryController {
     try {
       radiusKm = validateRadiusKm(rawRadiusKm ? Number(rawRadiusKm) : undefined);
     } catch (err) {
-      throw new BadRequestException({
+      throw new UnprocessableEntityException({
         code: 'VALIDATION_FAILED',
         message: err instanceof Error ? err.message : 'Invalid search radius.',
       });

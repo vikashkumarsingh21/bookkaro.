@@ -1,4 +1,5 @@
 import { formatInrFromPaise } from '@bookkaro/contracts';
+import { StatusBadge } from '@bookkaro/ui';
 
 export interface BookingRow {
   id: string;
@@ -28,9 +29,21 @@ export function BookingList({
     });
     return (
       <article key={row.id}>
-        <h2>{row.booking_ref}</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <h2 style={{ margin: 0 }}>{row.booking_ref}</h2>
+          <StatusBadge
+            tone={
+              row.state === 'CONFIRMED' || row.state === 'COMPLETED'
+                ? 'confirmed'
+                : row.state === 'REQUESTED'
+                  ? 'requested'
+                  : 'error'
+            }
+            label={row.state}
+          />
+        </div>
         <p>
-          {row.state} · {row.category_code.replaceAll('_', ' ').toLowerCase()}
+          {row.category_code.replaceAll('_', ' ').toLowerCase()}
         </p>
         <p>
           {format.format(new Date(row.starts_at))} to {format.format(new Date(row.ends_at))} (
@@ -40,7 +53,9 @@ export function BookingList({
           <p>Awaiting provider response by {format.format(new Date(row.response_deadline))}.</p>
         )}
         {typeof row.price_snapshot?.amountMinor === 'number' && (
-          <p>{formatInrFromPaise(row.price_snapshot.amountMinor)} · Pay at provider</p>
+          <p style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {formatInrFromPaise(row.price_snapshot.amountMinor)} · Pay at provider
+          </p>
         )}
         {actions?.(row)}
       </article>
